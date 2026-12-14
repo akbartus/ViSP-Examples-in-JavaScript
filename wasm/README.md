@@ -158,33 +158,6 @@ points would end up attached to the wrong keypoints). ViSP's RANSAC (`vpPose`) s
 consensus count is reached and otherwise keeps the best consensus, hence the separate early-stop
 percentage and minimum inlier count.
 
-## Test
-
-`node wasm/test_me.mjs`, `test_blob.mjs`, `test_tt.mjs`, `test_pose.mjs`, `test_servo.mjs` exercise the
-demo classes on synthetic data (moving line / ellipse / disks, a textured plane warped by known
-homographies, noisy point projections with outliers, 4-point IBVS/PBVS) and exit non-zero on failure.
-
-`node wasm/test_box.mjs` learns the five reference views of `data/box`, detects the box at frame 0 without an
-initial pose, tracks it, loses it while it is out of view, detects it again and checks the error against the ground truth.
-
-`node wasm/test_castle.mjs` tracks the 30 frames of `data/castle` in four modes (edge, edge+KLT,
-edge+KLT+depth-dense, edge+KLT+depth-normal) and prints per-frame projection error, translation and
-time. `DUMP_DIR=/some/dir node wasm/test_castle.mjs` also writes PGM overlays.
-
-## Rebuild
-
-`wasm/build.sh [WORK_DIR] [all|opencv|visp|bind]` (default work dir `~/Downloads/visp-wasm-build`,
-outside this repo) clones OpenCV 4.10.0 and ViSP v3.7.0 at their tags, applies two small build
-patches to the ViSP checkout (let ViSP find OpenCV under Emscripten; drop the unused OpenCV-highgui
-requirement of `vpKltOpencv`), builds both as static wasm libraries and links `wasm/visp_mbt.js`.
-Needs Emscripten (tested with 6.0.12), CMake, git, make, perl.
-
-Link flags: `-O3 -fwasm-exceptions -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createViSP
--sSINGLE_FILE=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sENVIRONMENT=web,worker,node
--sEXPORTED_RUNTIME_METHODS=['FS'] -sFORCE_FILESYSTEM=1 -lembind`. ViSP signals errors with C++
-exceptions, so native WebAssembly exception handling is used for every object (supported by all
-current browsers).
-
 ## Licences
 
 `visp_mbt.js` as a whole is distributed under **GPL-3.0-or-later** (our bindings
