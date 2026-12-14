@@ -1,0 +1,68 @@
+{
+  "frames": 240,
+  "fps": 30.0,
+  "video": "video.mp4",
+  "first_frame": "first_frame.jpg",
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 600.0,
+    "fy": 600.0,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion": null,
+    "dir": "frames",
+    "ext": "jpg",
+    "format": "8-bit sRGB JPEG, NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i"
+  },
+  "name": "Landscape postcard (rendered)",
+  "postcard": {
+    "width_m": 0.16,
+    "height_m": 0.11,
+    "border_m": 0.004,
+    "corners_frame0": [
+      [
+        158.37,
+        137.61
+      ],
+      [
+        438.34,
+        123.84
+      ],
+      [
+        453.93,
+        312.7
+      ],
+      [
+        170.84,
+        336.51
+      ]
+    ]
+  },
+  "patch": {
+    "rect": [
+      182,
+      148,
+      429,
+      303
+    ],
+    "note": "default template: rectangle [u0, v0, u1, v1] in frame-0 pixels, inside the picture",
+    "triangles": [
+      182,
+      148,
+      429,
+      148,
+      429,
+      303,
+      429,
+      303,
+      182,
+      303,
+      182,
+      148
+    ]
+  },
+  "gt_homographies": "gt_homographies.json",
+  "generator": "tools/asset_generators/blob_tt_gen.py",
+  "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
+}

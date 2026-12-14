@@ -1,0 +1,100 @@
+{
+  "name": "Toy-brick square (rendered)",
+  "frames": 300,
+  "fps": 30.0,
+  "video": "video.mp4",
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 600.0,
+    "fy": 600.0,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion": null,
+    "dir": "frames",
+    "ext": "jpg",
+    "format": "8-bit sRGB JPEG, NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i"
+  },
+  "init_cMo": [
+    [
+      0.59536101,
+      0.803458219,
+      -0.000396147,
+      -0.005793138
+    ],
+    [
+      0.66092087,
+      -0.49002135,
+      -0.568386031,
+      0.005365839
+    ],
+    [
+      -0.456868549,
+      0.33813306,
+      -0.822761911,
+      0.296535055
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "init_cMo_note": "ground-truth pose of frame 0",
+  "gt_poses": "gt_poses.json",
+  "model": {
+    "dir": "model",
+    "cao": "brick-square.cao",
+    "parts_dir": "brick_parts",
+    "parts": [
+      "brick-2x4.cao"
+    ],
+    "init": "brick-square.init",
+    "config_color": "brick-square.xml"
+  },
+  "bricks": [
+    {
+      "name": "A",
+      "colour": "red",
+      "rot_z_deg": 0,
+      "t": [
+        -0.024,
+        -0.024,
+        0.0
+      ]
+    },
+    {
+      "name": "B",
+      "colour": "yellow",
+      "rot_z_deg": 90,
+      "t": [
+        0.024,
+        -0.024,
+        0.0
+      ]
+    },
+    {
+      "name": "C",
+      "colour": "blue",
+      "rot_z_deg": 180,
+      "t": [
+        0.024,
+        0.024,
+        0.0
+      ]
+    },
+    {
+      "name": "D",
+      "colour": "green",
+      "rot_z_deg": -90,
+      "t": [
+        -0.024,
+        0.024,
+        0.0
+      ]
+    }
+  ],
+  "generator": "tools/asset_generators/brick_square_gen.py",
+  "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
+}

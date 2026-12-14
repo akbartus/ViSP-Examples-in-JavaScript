@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Moving-edges line tracking - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Track one straight edge through a video with ViSP's vpMeLine (moving edges).
+// Serve the project folder over http (e.g. npx http-server) and open moving_edges_line/index.barebones.html.
+// For a webcam instead: navigator.mediaDevices.getUserMedia({ video: true }) into the <video>, let the user click
+// the two points, then call tracker.track() on every animation frame (see index.html).
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/me/';
+const status = document.getElementById('status');
+const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
+
+// 1. Load ViSP compiled to WebAssembly, the clip description (initial points, settings) and the video
+const V = await createViSP();
+const meta = await (await fetch(DATA + 'line.json')).json();
+const W = meta.width, H = meta.height;
+const video = document.createElement('video');
+video.muted = true;
+video.src = DATA + meta.video;
+await new Promise((ok) => video.addEventListener('loadeddata', ok, { once: true }));
+
+// 2. Show frame i of the video and return its pixels (RGBA; the tracker converts them to grey)
+async function frame(i) {
+  const seeked = new Promise((ok) => video.addEventListener('seeked', ok, { once: true }));
+  video.currentTime = (i + 0.5) / meta.fps;
+  await seeked;
+  ctx.drawImage(video, 0, 0, W, H);
+  return ctx.getImageData(0, 0, W, H).data;
+}
+
+// 3. Create the tracker and initialise it with two points on the edge (u, v in pixels)
+const tracker = new V.MeLine();
+const me = meta.me;
+tracker.setMe(me.range, me.threshold, me.sampleStep, me.maskSize);   // search range, threshold, sample step, mask size
+const init = async () => tracker.init(await frame(0), W, H, ...meta.targets[0].points);
+await init();
+status.textContent = 'Tracking…';
+
+// 4. Track each frame, then draw the line and the moving-edge sites (green = kept, red = rejected)
+let i = 1;
+async function loop() {
+  const rgba = await frame(i);
+  const t0 = performance.now();
+  if (!tracker.track(rgba, W, H)) console.warn(tracker.getLastError());
+  const ms = performance.now() - t0;
+
+  const L = tracker.getLine();                       // {rho, theta, u1, v1, u2, v2, nbPoints, ...}
+  ctx.strokeStyle = '#00e676';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(L.u1, L.v1); ctx.lineTo(L.u2, L.v2); ctx.stroke();
+  const sites = tracker.getSites();                  // [u, v, state, ...], state 0 = kept
+  for (let k = 0; k < sites.length; k += 3) {
+    ctx.fillStyle = sites[k + 2] === 0 ? '#00e000' : '#ff1744';
+    ctx.fillRect(sites[k] - 1.5, sites[k + 1] - 1.5, 3, 3);
+  }
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${meta.frames}  rho ${L.rho.toFixed(1)} px  theta ${(L.theta * 180 / Math.PI).toFixed(1)}°  ${ms.toFixed(2)} ms`, 12, 24);
+
+  // 5. Next frame; at the end start again from the known points
+  i = (i + 1) % meta.frames;
+  if (i === 0) { await init(); i = 1; }
+  setTimeout(loop, 33);
+}
+loop();
+</script>
+</body>
+</html>

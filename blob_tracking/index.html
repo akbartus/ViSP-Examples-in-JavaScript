@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blob tracking - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's blob tracker (vpDot2) in the browser: find dark dots automatically, track them by their centre of gravity and moments, and compute the pose of a dot card.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .sep { width: 1px; align-self: stretch; background: var(--outline); margin: 0 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled), .toolbar label:has(select:disabled) { opacity: .55; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #000; cursor: crosshair; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 460px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        table.dots { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+        table.dots th { font: 500 12px/1.4 inherit; font-family: var(--mono); color: var(--on-surface-variant); text-align: right; padding: 2px 4px; }
+        table.dots td { text-align: right; padding: 1px 4px; white-space: nowrap; }
+        table.dots th:first-child, table.dots td:first-child { text-align: left; }
+        table.dots tr.lost td { color: var(--error); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.box { border-radius: 0; background: none !important; border: 2px solid #ffd400; width: 8px; height: 8px; }
+        .legend i.ring { background: none !important; border: 2px solid #ff40c0; width: 12px; height: 7px; }
+        .legend i.cross { width: 10px; height: 10px; border-radius: 0; background: none !important; position: relative; }
+        .legend i.cross::before, .legend i.cross::after { content: ""; position: absolute; background: #00e676; }
+        .legend i.cross::before { left: 4px; top: 0; width: 2px; height: 10px; }
+        .legend i.cross::after { top: 4px; left: 0; height: 2px; width: 10px; }
+        #err { color: var(--error); font-size: 13px; }
+        #msg { color: var(--on-surface-variant); font-size: 13px; margin-top: 6px; }
+        #camMsg { font-size: 13px; color: var(--on-surface-variant); }
+        #camMsg.bad { color: var(--error); }
+    </style>
+</head>
+
+<body>
+    <h1>Blob tracking</h1>
+    <p class="lead">ViSP's blob tracker <code>vpDot2</code> follows dark dots on a printed card through a hand-held
+        video. The page learns one dot, finds the others like it automatically, tracks each one by its centre of
+        gravity, and computes the pose of the card from the four dots on a known square. Click a dot to add or remove
+        it, or use your own camera with the printable target.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works: a blob is a connected region whose grey levels lie in a range learned from the first image (here,
+        dark ink on light paper). For each new image <code>vpDot2</code> starts from the previous centre, follows the
+        blob's border to find its contour, and computes its moments: the area (zeroth moment), the centre of gravity
+        (first moments, with sub-pixel precision) and the second-order centred moments <i>n20</i>, <i>n11</i>,
+        <i>n02</i>, which describe the blob's size and orientation as an equivalent ellipse. To find new blobs, it scans
+        the image for regions with a similar grey level, size and shape (<code>searchDotsInArea</code>).</p>
+
+    <p>The small dot E is half the size of the others, so the automatic search skips it: click it to track it too.
+        It also tells which side of the card is the bottom, so the pose has no 90° ambiguity.</p>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="15">15 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+        <span class="sep"></span>
+        <button id="camBtn" class="tonal" disabled>Use camera</button>
+        <label title="Horizontal field of view of your camera, used to build the intrinsics for the pose">Camera field of view
+            <select id="fov">
+                <option value="50">50°</option>
+                <option value="60" selected>60°</option>
+                <option value="70">70°</option>
+                <option value="80">80°</option>
+                <option value="90">90°</option>
+            </select></label>
+        <a href="../data/blob/printable_dots.pdf" target="_blank" rel="noopener">Printable target (PDF)</a>
+    </div>
+    <div id="camMsg"></div>
+
+    <div class="toolbar" id="dotBar">
+        <span class="group">Dots</span>
+        <button id="find" disabled>Find dots</button>
+        <button id="reinit" class="outlined" disabled>Re-init</button>
+        <label title="When fewer than 4 dots are tracked, search the image again every 15 frames"><input type="checkbox" id="autoFind" checked> Auto re-find</label>
+        <span class="hint">Click a dot to track it; click a tracked dot to drop it.</span>
+    </div>
+
+    <div class="toolbar" id="showBar">
+        <span class="group">Show</span>
+        <label><input type="checkbox" id="showCog" checked> Centre of gravity</label>
+        <label><input type="checkbox" id="showBox" checked> Bounding box</label>
+        <label><input type="checkbox" id="showEll" checked> Moment ellipse</label>
+        <label><input type="checkbox" id="showEdge"> Contour</label>
+        <label><input type="checkbox" id="showPose" checked> Pose axes and card</label>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="cross"></i>centre of gravity</span>
+                <span><i class="box"></i>bounding box</span>
+                <span><i class="ring"></i>ellipse with the same moments</span>
+                <span><i style="background:#00d8ff"></i>contour</span>
+                <span><i style="background:#ff5252"></i>lost</span>
+                <span><i class="line" style="background:#80d8ff"></i>card outline (from the pose)</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Tracking</h3>
+                <dl class="readout">
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>Tracking time (all dots)</dt><dd id="rMs">–</dd>
+                    <dt>Mean (this loop)</dt><dd id="rMsAvg">–</dd>
+                    <dt>Dots tracked</dt><dd id="rN">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                </dl>
+                <div id="msg"></div>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Dots: moments (pixels)</h3>
+                <table class="dots">
+                    <thead><tr><th>dot</th><th>cog u, v</th><th>area</th><th>box</th><th>n20</th><th>n11</th><th>n02</th></tr></thead>
+                    <tbody id="dotRows"></tbody>
+                </table>
+            </div>
+            <div class="card">
+                <h3>Pose of the card in the camera (cMo)</h3>
+                <dl class="readout">
+                    <dt>Translation (mm)</dt><dd id="rT">–</dd>
+                    <dt>Rotation θu (deg)</dt><dd id="rR">–</dd>
+                    <dt>Distance (mm)</dt><dd id="rD">–</dd>
+                    <dt>Reprojection error</dt><dd id="rRms">–</dd>
+                    <dt id="gtLabel">Error vs true pose</dt><dd id="rGt">–</dd>
+                    <dt>Camera</dt><dd id="rCam">–</dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+
+    <p>Pose: when four dots of similar size are tracked, the page sorts them around their centre (A top left, then
+        clockwise; with dot E, the side next to E is the bottom) and gives their image centres and their positions on the
+        card (an 80 mm square) to ViSP's <code>vpPose</code> (Dementhon and Lagrange linear methods, refined by virtual
+        visual servoing). With the sample video the camera is calibrated; with your camera the intrinsics come from the
+        field of view you choose, so the distance is only approximate. The centre of gravity of a circle seen in
+        perspective is not exactly the image of its centre, but the difference is a small fraction of a pixel here.</p>
+
+    <p>Live camera: print the target at 100 % (the scale bar must measure 100 mm), press "Use camera", then click one
+        dot: the page learns its grey levels and size and finds the others. Good light without glare and a steady
+        printout help; if dots are lost, press "Re-init".</p>
+
+    <p class="credits">Sample video and printable target: rendered by this repository's own script
+        (<code>tools/asset_generators/blob_tt_gen.py</code>): own card design, own software renderer and a procedural
+        wooden desk; no third-party images or textures. GPL-3.0-or-later, see <code>data/blob/README.md</code>.</p>
+    <p class="credits">Tracker: ViSP's <code>vpDot2</code> and <code>vpPose</code> (Inria, GPL-2.0-or-later) compiled to
+        WebAssembly (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their
+        licences).</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters, vpMeterPixelConversion } from '../visp/camera.js';
+        import { drawFrame } from '../visp/draw.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/blob/';
+        const W = 640, H = 480;
+
+        // ---------- 1. load ViSP and the sequence ----------
+        const V = await createViSP();
+        status.textContent = 'Loading dot card sequence…';
+        const man = await (await fetch(DATA + 'manifest.json')).json();
+        const gt = (await (await fetch(DATA + man.gt_poses)).json()).cMo;
+        const C = man.color, N = man.frames;
+        const DOT = Object.fromEntries(man.dots.map((d) => [d.id, d]));
+        const pad = (i) => String(i).padStart(4, '0');
+        const frames = new Array(N);
+        let loaded = 0;
+        await Promise.all(Array.from({ length: N }, async (_, i) => {
+            const img = new Image();
+            await new Promise((ok, fail) => {
+                img.onload = ok;
+                img.onerror = () => fail(new Error('cannot load ' + img.src));
+                img.src = `${DATA}${C.dir}/${pad(i)}.${C.ext}`;
+            });
+            frames[i] = img;
+            status.textContent = `Loading dot card sequence… ${++loaded}/${N}`;
+        }));
+
+        // grey bytes for the tracker (vpDot2 works on grey levels)
+        const scratch = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        function toGray(src) {
+            scratch.drawImage(src, 0, 0, W, H);
+            const d = scratch.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+            for (let k = 0; k < g.length; k++) g[k] = (77 * d[4 * k] + 150 * d[4 * k + 1] + 29 * d[4 * k + 2]) >> 8;
+            return g;
+        }
+
+        // ---------- 2. state ----------
+        let source = 'video';           // 'video' (sample frames) or 'camera'
+        let frame = -1, gray = null, view = null;    // current frame index, its grey bytes, its image (for drawing)
+        let dots = [];                  // { b: DotBlob, lost: frames since lost, last: {u, v, bb} }
+        let model = null;               // learned blob model (DotBlob with setModel), used when no dot is tracked
+        let playing = false, timer = 0, lastTick = 0, loopMs = [], lastMs = NaN, sinceFind = 0;
+        let cam = null;                 // vpCameraParameters for the pose
+        const pose = new V.Pose();
+        let poseRes = null;             // { cMo, rmsPx, labels: Map(dot -> letter), ids }
+        let msg = '';
+
+        function setCamera(px, py, u0, v0) {
+            cam = new vpCameraParameters(px, py, u0, v0);
+            pose.setCamera(px, py, u0, v0);
+        }
+
+        function learn(b) {             // keep the grey levels and size of a tracked dot as the search model
+            const gl = b.getGrayLevels();
+            if (!model) model = new V.DotBlob();
+            model.setModel(b.getWidth(), b.getHeight(), b.getArea(), gl.min, gl.max);
+        }
+
+        function addDot(u, v) {
+            const b = new V.DotBlob();
+            if (!b.initTracking(gray, W, H, u, v, 0)) { b.delete(); return 'No dot here (' + b.getLastError() + ')'; }
+            const c = b.getCog(), bb = b.getBBox();
+            if (b.getArea() > W * H / 10) { b.delete(); return 'That region is too large to be a dot.'; }
+            if (dots.some((d) => Math.hypot(d.last.u - c.u, d.last.v - c.v) < 3)) { b.delete(); return 'Already tracked.'; }
+            const d = { b, lost: 0, last: { u: c.u, v: c.v, bb } };
+            dots.push(d);
+            if (!model) learn(b);
+            return d;
+        }
+        function removeDot(d) { d.b.delete(); dots = dots.filter((x) => x !== d); }
+        function clearDots() { for (const d of dots) d.b.delete(); dots = []; }
+
+        // automatic search: blobs like a tracked dot (or the learned model), skipping those already tracked
+        function findDots() {
+            const ref = dots.find((d) => !d.lost)?.b ?? model;
+            if (!ref) { msg = 'Click one dot first: the page learns it, then finds the others like it.'; return 0; }
+            const found = ref.searchDotsInArea(gray, W, H, 0, 0, 0, 0);
+            let n = 0;
+            for (const f of found) {
+                if (dots.some((d) => Math.hypot(d.last.u - f.u, d.last.v - f.v) < Math.max(f.width, f.height) / 2 + 2)) continue;
+                if (typeof addDot(f.u, f.v) === 'object') n++;
+            }
+            sinceFind = 0;
+            return n;
+        }
+
+        // track every dot; a lost dot is searched again near its last position for a few frames, then dropped
+        function trackAll() {
+            const t0 = performance.now();
+            for (const d of [...dots]) {
+                if (d.b.track(gray, W, H)) {
+                    const c = d.b.getCog();
+                    d.last = { u: c.u, v: c.v, bb: d.b.getBBox() };
+                    d.lost = 0;
+                    continue;
+                }
+                const bb = d.last.bb, s = Math.max(bb.width, bb.height, 10);
+                const ref = dots.find((x) => x !== d && !x.lost)?.b ?? model;
+                const near = ref ? ref.searchDotsInArea(gray, W, H, Math.max(0, Math.round(d.last.u - 2 * s)),
+                    Math.max(0, Math.round(d.last.v - 2 * s)), 4 * s, 4 * s) : [];
+                near.sort((a, b) => Math.hypot(a.u - d.last.u, a.v - d.last.v) - Math.hypot(b.u - d.last.u, b.v - d.last.v));
+                if (near.length && d.b.initTracking(gray, W, H, near[0].u, near[0].v, 0)) {
+                    const c = d.b.getCog();
+                    d.last = { u: c.u, v: c.v, bb: d.b.getBBox() };
+                    d.lost = 0;
+                } else if (++d.lost > 10) removeDot(d);
+            }
+            // two trackers on the same blob: keep one
+            for (let i = 0; i < dots.length; i++) for (let j = dots.length - 1; j > i; j--)
+                if (!dots[i].lost && !dots[j].lost && Math.hypot(dots[i].last.u - dots[j].last.u, dots[i].last.v - dots[j].last.v) < 2) removeDot(dots[j]);
+            if ($('autoFind').checked && dots.filter((d) => !d.lost).length < 4 && ++sinceFind >= 15) findDots();
+            return performance.now() - t0;
+        }
+
+        // ---------- 3. pose from the card's dots ----------
+        // four dots of similar size = A, B, C, D on the 80 mm square, sorted around their centre; a fifth, smaller dot = E
+        function identify() {
+            const live = dots.filter((d) => !d.lost).map((d) => ({ d, u: d.last.u, v: d.last.v, a: d.b.getArea() }))
+                .sort((x, y) => y.a - x.a);
+            if (live.length < 4) return { why: 'needs 4 dots' };
+            const big = live.slice(0, 4), mean = big.reduce((s, x) => s + x.a, 0) / 4;
+            if (big[3].a < 0.45 * big[0].a) return { why: 'the 4 largest dots differ in size' };
+            if (live.length > 4 && live[4].a > 0.6 * mean) return { why: 'more than 4 large dots' };
+            const e = live.length > 4 && live[4].a < 0.5 * mean ? live[4] : null;
+            const cu = big.reduce((s, x) => s + x.u, 0) / 4, cv = big.reduce((s, x) => s + x.v, 0) / 4;
+            big.sort((x, y) => Math.atan2(x.v - cv, x.u - cu) - Math.atan2(y.v - cv, y.u - cu));  // clockwise on screen
+            let r = 0;
+            if (e) {                    // E is next to the D-C side, i.e. after rotation by r, sides (2,3)
+                let best = Infinity;
+                for (let k = 0; k < 4; k++) {
+                    const p = big[(k + 2) % 4], q = big[(k + 3) % 4];
+                    const dd = Math.hypot((p.u + q.u) / 2 - e.u, (p.v + q.v) / 2 - e.v);
+                    if (dd < best) { best = dd; r = k; }
+                }
+            } else {                    // no E: A is the dot closest to the top-left direction
+                let best = Infinity;
+                for (let k = 0; k < 4; k++) {
+                    const a = Math.abs(Math.atan2(big[k].v - cv, big[k].u - cu) + 3 * Math.PI / 4);
+                    const dd = Math.min(a, 2 * Math.PI - a);
+                    if (dd < best) { best = dd; r = k; }
+                }
+            }
+            const ids = ['A', 'B', 'C', 'D'].map((id, k) => [id, big[(k + r) % 4]]);
+            if (e) ids.push(['E', e]);
+            return { ids };
+        }
+
+        function computePose() {
+            poseRes = null;
+            const id = identify();
+            if (!id.ids) return id.why;
+            const obj = id.ids.flatMap(([k]) => DOT[k].obj), img = id.ids.flatMap(([, x]) => [x.u, x.v]);
+            pose.setPoints(obj, img, true);
+            const r = pose.compute('DEMENTHON_LAGRANGE_VIRTUAL_VS');
+            if (!r.ok) return r.error || 'pose failed';
+            poseRes = { cMo: vpHomogeneousMatrix.fromArray(r.cMo), raw: r.cMo, rmsPx: r.rmsPx,
+                labels: new Map(id.ids.map(([k, x]) => [x.d, k])), withE: id.ids.length === 5 };
+            return '';
+        }
+
+        // ---------- 4. sample sequence ----------
+        function restart() {
+            $('err').textContent = '';
+            msg = '';
+            clearDots();
+            if (model) { model.delete(); model = null; }
+            setCamera(C.fx, C.fy, C.cx, C.cy);
+            frame = 0;
+            view = frames[0];
+            gray = toGray(view);
+            // learn dot A from its seed, then find the dots like it (A-D; E is smaller)
+            const A = DOT[man.learn_dot];
+            const d = addDot(A.seed[0], A.seed[1]);
+            if (typeof d !== 'object') { $('err').textContent = 'Initialisation failed: ' + d; return; }
+            const n = findDots();
+            msg = `Learned dot ${A.id}, found ${n} more like it.`;
+            loopMs = [];
+            lastMs = NaN;
+            render();
+        }
+
+        function step() {
+            if (source !== 'video') return;
+            let next = frame + 1;
+            if (next >= N) {
+                if (!$('loop').checked) { pause(); return; }
+                restart();          // the last frame is far from the first: start again from the seeds
+                return;
+            }
+            frame = next;
+            view = frames[frame];
+            gray = toGray(view);
+            lastMs = trackAll();
+            loopMs.push(lastMs);
+            render();
+            if (frame === N - 1 && !$('loop').checked) pause();
+        }
+
+        // ---------- 5. live camera ----------
+        let stream = null, video = null;
+        const camCanvas = new OffscreenCanvas(W, H), camCtx = camCanvas.getContext('2d');
+        let crop = null;                 // how the video is scaled into the 640x480 canvas
+        function camIntrinsics() {
+            if (!crop) return;
+            const fov = +$('fov').value * Math.PI / 180;
+            const px = crop.s * (crop.vw / 2) / Math.tan(fov / 2);
+            setCamera(px, px, W / 2, H / 2);
+        }
+        function camError(e) {
+            const m = {
+                NotAllowedError: 'Camera permission was denied. Allow camera access for this page (camera icon in the address bar) and press "Use camera" again. The sample video still works.',
+                SecurityError: 'The browser blocked the camera on this page. It needs https or http://localhost.',
+                NotFoundError: 'No camera was found on this device.',
+                OverconstrainedError: 'No camera was found on this device.',
+                NotReadableError: 'The camera is busy (used by another application?). Close it and try again.',
+            }[e && e.name];
+            return m || 'Could not start the camera: ' + (e && e.message || e);
+        }
+        function setCamMsg(text, bad = false) { $('camMsg').textContent = text; $('camMsg').className = bad ? 'bad' : ''; }
+        async function startCamera() {
+            if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+                setCamMsg('The camera needs a secure page: open this demo over https or from http://localhost.', true);
+                return;
+            }
+            $('camBtn').disabled = true;
+            setCamMsg('Asking for camera permission…');
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'environment' } });
+                video = document.createElement('video');
+                video.playsInline = true; video.muted = true; video.srcObject = stream;
+                await video.play();
+            } catch (e) {
+                stopStream();
+                setCamMsg(camError(e), true);
+                $('camBtn').disabled = false;
+                return;
+            }
+            pause();
+            source = 'camera';
+            const vw = video.videoWidth || 640, vh = video.videoHeight || 480, s = Math.max(W / vw, H / vh);
+            crop = { s, vw, vh, dx: (W - vw * s) / 2, dy: (H - vh * s) / 2 };
+            camIntrinsics();
+            clearDots();
+            if (model) { model.delete(); model = null; }
+            loopMs = []; lastMs = NaN; frame = 0;
+            msg = 'Click one dot of the printed target: the page learns it and finds the others.';
+            setCamMsg(`Camera ${vw}x${vh}. Point it at the printed target (PDF link above).`);
+            $('camBtn').textContent = 'Stop camera';
+            $('camBtn').disabled = false;
+            for (const b of ['step', 'restart']) $(b).disabled = true;
+            $('loop').disabled = $('fps').disabled = true;
+            play();
+        }
+        function stopStream() {
+            if (stream) stream.getTracks().forEach((t) => t.stop());
+            stream = null; video = null;
+        }
+        function stopCamera() {
+            pause();
+            stopStream();
+            source = 'video';
+            setCamMsg('');
+            $('camBtn').textContent = 'Use camera';
+            for (const b of ['step', 'restart']) $(b).disabled = false;
+            $('loop').disabled = $('fps').disabled = false;
+            restart();
+        }
+        function cameraStep() {
+            if (!video || video.readyState < 2) return;
+            camCtx.drawImage(video, crop.dx, crop.dy, crop.vw * crop.s, crop.vh * crop.s);
+            view = camCanvas;
+            gray = toGray(camCanvas);
+            frame++;
+            lastMs = trackAll();
+            loopMs.push(lastMs);
+            if (loopMs.length > 120) loopMs.shift();
+            render();
+        }
+
+        // ---------- 6. drawing ----------
+        const ctx = $('view').getContext('2d');
+        function project(P) {
+            const c = poseRes.cMo.applyToPoint(P);
+            if (c[2] < 0.01) return null;
+            const ip = vpMeterPixelConversion.convertPoint(cam, c[0] / c[2], c[1] / c[2]);
+            return [ip.u, ip.v];
+        }
+        function render() {
+            const why = computePose();
+            ctx.drawImage(view, 0, 0, W, H);
+            const show = (id) => $(id).checked;
+            dots.forEach((d, i) => {
+                const lost = d.lost > 0, b = d.b, { u, v, bb } = d.last;
+                const label = poseRes?.labels.get(d) ?? String(i + 1);
+                ctx.save();
+                if (show('showEdge') && !lost) {
+                    const E = b.getEdges();
+                    ctx.fillStyle = '#00d8ff';
+                    for (let k = 0; k < E.length; k += 2) ctx.fillRect(E[k] - 0.5, E[k + 1] - 0.5, 1.5, 1.5);
+                }
+                if (show('showBox')) {
+                    ctx.strokeStyle = lost ? '#ff5252' : '#ffd400';
+                    ctx.lineWidth = 1.5;
+                    ctx.strokeRect(bb.left - 0.5, bb.top - 0.5, bb.width + 1, bb.height + 1);
+                }
+                if (show('showEll') && !lost) {
+                    // equivalent ellipse: semi-axes 2 sqrt(eigenvalues of [[n20, n11], [n11, n02]])
+                    const m = b.getMoments(), h = (m.n20 + m.n02) / 2, q = Math.sqrt(((m.n20 - m.n02) / 2) ** 2 + m.n11 ** 2);
+                    const th = 0.5 * Math.atan2(2 * m.n11, m.n20 - m.n02);
+                    ctx.strokeStyle = '#ff40c0';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.ellipse(u, v, 2 * Math.sqrt(h + q), 2 * Math.sqrt(Math.max(h - q, 0)), th, 0, 2 * Math.PI);
+                    ctx.moveTo(u + 2 * Math.sqrt(h + q) * Math.cos(th), v + 2 * Math.sqrt(h + q) * Math.sin(th));
+                    ctx.lineTo(u - 2 * Math.sqrt(h + q) * Math.cos(th), v - 2 * Math.sqrt(h + q) * Math.sin(th));
+                    ctx.stroke();
+                }
+                if (show('showCog')) {
+                    ctx.strokeStyle = lost ? '#ff5252' : '#00e676';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(u - 6, v); ctx.lineTo(u + 6, v); ctx.moveTo(u, v - 6); ctx.lineTo(u, v + 6);
+                    ctx.stroke();
+                }
+                ctx.font = '600 13px Roboto, system-ui, sans-serif';
+                ctx.fillStyle = 'rgba(0,0,0,.6)';
+                ctx.fillRect(bb.left + bb.width + 3, bb.top - 2, 14, 17);
+                ctx.fillStyle = lost ? '#ff8a80' : '#fff';
+                ctx.fillText(label, bb.left + bb.width + 5, bb.top + 11);
+                ctx.restore();
+            });
+            if (poseRes && show('showPose')) {
+                const cx = man.card.x_range_m, cy = man.card.y_range_m;
+                const out = [[cx[0], cy[0]], [cx[1], cy[0]], [cx[1], cy[1]], [cx[0], cy[1]]].map(([x, y]) => project([x, y, 0]));
+                if (out.every(Boolean)) {
+                    ctx.save();
+                    ctx.strokeStyle = '#80d8ff';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([6, 4]);
+                    ctx.beginPath(); out.forEach((p, k) => (k ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.closePath(); ctx.stroke();
+                    ctx.restore();
+                }
+                drawFrame(ctx, poseRes.cMo, cam, 0.04, 3);
+            }
+            const nLive = dots.filter((d) => !d.lost).length, nLost = dots.length - nLive;
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            const head = source === 'video' ? `frame ${frame + 1}/${N}   ${nLive} dots` : `camera   ${nLive} dots`;
+            ctx.fillRect(8, 8, 18 + ctx.measureText(head).width, 26);
+            ctx.fillStyle = nLive >= 4 ? '#b9f6ca' : '#ffd180';
+            ctx.fillText(head, 16, 26);
+            ctx.restore();
+
+            // readouts
+            $('rFrame').textContent = source === 'video' ? `${frame + 1} / ${N}` : 'live camera';
+            $('rMs').textContent = isNaN(lastMs) ? '– (initialisation)' : `${lastMs.toFixed(2)} ms`;
+            $('rMsAvg').textContent = loopMs.length ? `${(loopMs.reduce((a, b) => a + b, 0) / loopMs.length).toFixed(2)} ms` : '–';
+            $('rN').textContent = `${nLive}` + (nLost ? ` (+${nLost} lost)` : '');
+            const ok = nLive >= 4 && !nLost;
+            $('rState').textContent = ok ? 'tracking OK' : nLost ? 'dot lost' : nLive ? 'fewer than 4 dots' : 'no dot';
+            $('rState').className = 'state ' + (ok ? 'ok' : 'lost');
+            $('msg').textContent = msg;
+            $('dotRows').innerHTML = dots.map((d, i) => {
+                const m = d.b.getMoments(), bb = d.last.bb;
+                return `<tr class="${d.lost ? 'lost' : ''}"><td>${poseRes?.labels.get(d) ?? i + 1}</td>` +
+                    `<td>${d.last.u.toFixed(1)}, ${d.last.v.toFixed(1)}</td><td>${d.lost ? 'lost' : d.b.getArea().toFixed(0)}</td>` +
+                    `<td>${bb.width}x${bb.height}</td><td>${m.n20.toFixed(1)}</td><td>${m.n11.toFixed(1)}</td><td>${m.n02.toFixed(1)}</td></tr>`;
+            }).join('');
+            if (poseRes) {
+                const t = poseRes.cMo.getTranslationVector(), tu = poseRes.cMo.getThetaUVector();
+                $('rT').textContent = Array.from(t, (x) => (x * 1000).toFixed(1)).join(', ');
+                $('rR').textContent = Array.from(tu, (x) => vpMath.deg(x).toFixed(1)).join(', ');
+                $('rD').textContent = (Math.hypot(t[0], t[1], t[2]) * 1000).toFixed(1);
+                $('rRms').textContent = `${poseRes.rmsPx.toFixed(2)} px rms` + (poseRes.withE ? ' (5 dots)' : ' (4 dots)');
+            } else {
+                for (const id of ['rT', 'rR', 'rD']) $(id).textContent = '–';
+                $('rRms').textContent = why || '–';
+            }
+            if (source === 'video' && poseRes) {
+                const P = poseRes.raw, G = gt[frame];
+                const dt = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+                let tr = 0;
+                for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) tr += P[r * 4 + k] * G[r][k];
+                const dr = vpMath.deg(Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))));
+                $('rGt').textContent = `${dt.toFixed(1)} mm, ${dr.toFixed(2)}°`;
+            } else $('rGt').textContent = source === 'video' ? '–' : 'unknown (live)';
+            $('rCam').textContent = source === 'video' ? `fx ${C.fx} (calibrated)` : `fx ${cam.get_px().toFixed(0)} (from ${$('fov').value}° FOV)`;
+        }
+
+        // ---------- 7. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (source === 'video' && frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            if (source === 'camera') cameraStep();
+            else {
+                const fps = +$('fps').value;
+                if (!fps || now - lastTick >= 1000 / fps - 2) { lastTick = now; step(); }
+            }
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => restart();
+        $('camBtn').onclick = () => (source === 'camera' ? stopCamera() : startCamera());
+        $('fov').onchange = () => { if (source === 'camera') { camIntrinsics(); render(); } };
+        $('find').onclick = () => { if (!gray) return; const n = findDots(); if (n || !msg.startsWith('Click')) msg = `Found ${n} new dot${n === 1 ? '' : 's'}.`; render(); };
+        $('reinit').onclick = () => {
+            if (source === 'video' && frame === 0) { restart(); return; }
+            clearDots();
+            const n = findDots();
+            msg = model ? `Re-init: found ${n} dot${n === 1 ? '' : 's'} with the learned model.` : msg;
+            render();
+        };
+        $('view').addEventListener('click', (e) => {
+            if (!gray) return;
+            const r = $('view').getBoundingClientRect();
+            const u = (e.clientX - r.left) * W / r.width, v = (e.clientY - r.top) * H / r.height;
+            const hit = dots.find((d) => { const bb = d.last.bb; return u >= bb.left - 3 && u <= bb.left + bb.width + 3 && v >= bb.top - 3 && v <= bb.top + bb.height + 3; });
+            if (hit) { removeDot(hit); msg = 'Dot removed.'; }
+            else {
+                const hadModel = !!model;
+                const d = addDot(u, v);
+                if (typeof d === 'string') msg = d;
+                else if (!hadModel && source === 'camera') { const n = findDots(); msg = `Learned this dot, found ${n} more like it.`; }
+                else msg = 'Dot added.';
+            }
+            render();
+        });
+        for (const id of ['showCog', 'showBox', 'showEll', 'showEdge', 'showPose'])
+            $(id).addEventListener('change', () => { if (gray) render(); });
+
+        restart();
+        for (const b of ['play', 'step', 'restart', 'camBtn', 'find', 'reinit']) $(b).disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        else play();
+    </script>
+</body>
+
+</html>

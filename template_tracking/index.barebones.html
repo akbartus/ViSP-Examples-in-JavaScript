@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Template tracking - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Template tracking with ViSP's vpTemplateTracker (SSD, inverse compositional, homography): the postcard of the
+// first frame is followed through the video. Serve the project folder over http and open template_tracking/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/tt/';
+const status = document.getElementById('status');
+const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
+
+// 1. Load ViSP compiled to WebAssembly and the sequence description (frame count, default patch)
+const V = await createViSP();
+const man = await (await fetch(DATA + 'manifest.json')).json();
+const W = man.color.width, H = man.color.height;
+
+// 2. Load all frames (JPEG) as images
+const pad = (i) => String(i).padStart(4, '0');
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  const img = new Image();
+  await new Promise((ok) => { img.onload = ok; img.src = `${DATA}frames/${pad(i)}.jpg`; });
+  frames.push(img);
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// the tracker takes RGBA pixels (ImageData.data) and converts them to grey
+const pixels = (img) => { ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+
+// 3. The template: the postcard's 4 corners in frame 0, as two triangles [u, v, ...]
+const [[u0, v0], [u1, v1], [u2, v2], [u3, v3]] = man.postcard.corners_frame0;
+const triangles = [u0, v0, u1, v1, u2, v2, u2, v2, u3, v3, u0, v0];
+let tracker = null;
+function init() {
+  if (tracker) tracker.delete();
+  tracker = new V.TemplateTracker();
+  tracker.setType('SSD_INVERSE_COMPOSITIONAL', 'HOMOGRAPHY');
+  tracker.setSampling(2, 2);          // every second pixel of the template
+  tracker.setLambda(0.001);
+  tracker.setIterationMax(200);
+  tracker.setPyramidal(2, 0);         // two pyramid levels, down to full resolution
+  tracker.init(pixels(frames[0]), W, H, triangles, false);
+}
+init();
+status.textContent = 'Tracking…';
+
+// 4. Track each frame, then draw the tracked quadrilateral (the 4 corners warped by the estimated homography)
+let i = 1;
+function loop() {
+  const rgba = pixels(frames[i]);                               // the frame is now drawn on the canvas
+  const t0 = performance.now();
+  if (!tracker.track(rgba, W, H)) console.warn(tracker.getLastError());
+  const ms = performance.now() - t0;
+  const c = tracker.getCorners();                               // [u, v, ...] of the 4 corners
+  ctx.strokeStyle = '#00e676';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let k = 0; k < c.length; k += 2) (k ? ctx.lineTo : ctx.moveTo).call(ctx, c[k], c[k + 1]);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fillStyle = '#b9f6ca';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${frames.length}  ${ms.toFixed(1)} ms  ${tracker.getNbIteration()} iterations`, 12, 24);
+
+  // 5. Next frame; at the end start again from the first frame
+  i = (i + 1) % frames.length;
+  if (i === 0) { init(); i = 1; }
+  setTimeout(loop, 33);                                         // about 30 frames per second
+}
+loop();
+</script>
+</body>
+</html>

@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pose from points - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's vpPose in the browser: estimate a camera pose from 2D-3D point matches with Lagrange, Dementhon, virtual visual servoing and RANSAC, and compare them against the known truth.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; min-width: 92px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar output { font-family: var(--mono); font-size: 13px; min-width: 52px; color: var(--on-surface); }
+        .toolbar input[type=range] { width: 120px; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #1b1d1f; cursor: crosshair; touch-action: none; }
+        #view.grab { cursor: grabbing; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 460px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3, .results h3 { font-size: 14px; margin: 0 0 6px; }
+        #scene { width: 100%; display: block; box-shadow: none; border-radius: 8px; cursor: grab; touch-action: none; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.ring { background: none !important; border: 2px solid; width: 11px; height: 11px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .results { margin: 0 0 16px; padding: 12px 16px; overflow-x: auto; }
+        table.cmp { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+        table.cmp th { text-align: right; font-weight: 500; color: var(--on-surface-variant); padding: 4px 10px; border-bottom: 1px solid var(--outline); white-space: nowrap; }
+        table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
+        table.cmp td { text-align: right; padding: 4px 10px; font-family: var(--mono); font-size: 13px; border-bottom: 1px solid var(--outline); white-space: nowrap; }
+        table.cmp td.note { text-align: left; font-family: var(--font); color: var(--on-surface-variant); white-space: normal; }
+        table.cmp tbody tr { cursor: pointer; }
+        table.cmp tbody tr:hover { background: var(--surface-container); }
+        table.cmp tbody tr.sel { background: var(--primary-container); color: var(--on-primary-container); }
+        table.cmp tbody tr.sel td.note { color: inherit; }
+        table.cmp td.bad { color: var(--error); }
+        table.cmp label { color: inherit; font-family: var(--mono); font-size: 13px; }
+        body.live .sim { display: none !important; }
+        body:not(.live) .live-only { display: none !important; }
+        #camMsg.warn { color: var(--error); }
+        [hidden] { display: none !important; }
+        body.thumb > *:not(.layout) { display: none !important; }
+        body.thumb { margin: 0; padding: 0; }
+        body.thumb .layout { margin: 0; }
+        body.thumb .side { display: none; }
+        body.thumb #view { position: fixed; left: 0; top: 0; z-index: 9; box-shadow: none; border-radius: 0; }
+    </style>
+</head>
+
+<body>
+    <h1>Pose from points</h1>
+    <p class="lead">A virtual camera looks at a known object. From the image positions of its points alone, ViSP's
+        <code>vpPose</code> recovers where the camera is, with six different methods. Move the camera, add pixel noise and
+        wrong matches, drag the image points, and compare each method with the true pose.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works: we know the 3D coordinates of some points on an object (in the object's own frame) and we measure
+        where they appear in the image. The pose is the rotation and translation <code>cMo</code> that, through the
+        pinhole camera model, sends every 3D point onto its image point. <em>Lagrange</em> and <em>Dementhon</em> solve
+        it directly (linear algebra, no starting guess, sensitive to noise). <em>Virtual visual servoing</em> (VVS) moves a
+        virtual camera, step by step, until the projected model points sit on the measured ones; it is the most accurate
+        but needs a starting pose, which the combined methods take from Lagrange or Dementhon. <em>RANSAC</em> tries many
+        small subsets of points and keeps the pose most points agree with, so it can ignore wrong matches (outliers).</p>
+
+    <div class="toolbar">
+        <span class="group">Live camera</span>
+        <button id="camOn" class="filled">Use camera</button>
+        <button id="camOff" class="outlined" hidden>Stop camera</button>
+        <label>Field of view <input type="range" id="fov" min="35" max="100" step="1" value="60"><output id="fovOut"></output></label>
+        <a href="../data/pose/printable_target.pdf" target="_blank" rel="noopener">Printable target (PDF)</a>
+        <span class="hint" id="camMsg">Print the 4-dot target at 100 %, then show it to your camera.</span>
+    </div>
+    <div class="toolbar sim">
+        <span class="group">Object</span>
+        <select id="object" aria-label="Object">
+            <option value="square">Planar square, 4 points</option>
+            <option value="grid9" selected>Planar grid, 9 points</option>
+            <option value="grid12">Planar grid, 12 points</option>
+            <option value="cube">Cube corners, 8 points (non-planar)</option>
+            <option value="cloud">12 points in a box (non-planar)</option>
+        </select>
+        <span class="hint">All points are assumed visible (no hidden-point test).</span>
+    </div>
+    <div class="toolbar sim">
+        <span class="group">Camera</span>
+        <label>Azimuth <input type="range" id="az" min="-80" max="80" step="1" value="25"><output id="azOut"></output></label>
+        <label>Elevation <input type="range" id="el" min="-70" max="70" step="1" value="20"><output id="elOut"></output></label>
+        <label>Distance <input type="range" id="dist" min="0.3" max="1.5" step="0.01" value="0.6"><output id="distOut"></output></label>
+        <label>Roll <input type="range" id="roll" min="-180" max="180" step="1" value="0"><output id="rollOut"></output></label>
+    </div>
+    <div class="toolbar sim">
+        <span class="group">Measurements</span>
+        <label>Noise <input type="range" id="noise" min="0" max="5" step="0.1" value="0.5"><output id="noiseOut"></output></label>
+        <label>Outliers <input type="range" id="outliers" min="0" max="6" step="1" value="0"><output id="outliersOut"></output></label>
+        <button id="reseed" class="outlined">New noise</button>
+        <button id="undrag" class="outlined">Reset dragged points</button>
+        <span class="hint">Drag the measured points in the camera view.</span>
+    </div>
+    <div class="toolbar">
+        <span class="group">Solvers</span>
+        <label>RANSAC threshold <input type="range" id="thr" min="0.5" max="10" step="0.5" value="3"><output id="thrOut"></output></label>
+        <label class="sim">VVS start error <input type="range" id="guess" min="0" max="20" step="1" value="5"><output id="guessOut"></output></label>
+        <span class="hint sim">VIRTUAL_VS alone starts from the true pose moved by this much.</span>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span class="sim"><i style="background:#9aa0a6"></i>true image point</span>
+                <span><i class="ring" style="border-color:#00d8ff"></i>measured point</span>
+                <span class="sim"><i class="ring" style="border-color:#ff5252"></i>outlier (wrong match)</span>
+                <span class="live-only"><i class="line" style="background:#ff9800"></i>AR cube (6 cm)</span>
+                <span><i style="background:#00e676"></i>reprojected with the selected pose</span>
+                <span><i class="line" style="background:#ffd54f"></i>reprojection error</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Side view (drag to turn, wheel to zoom)</h3>
+                <canvas id="scene" width="640" height="480"></canvas>
+                <div class="legend" style="font-size:13px;margin-top:6px">
+                    <span class="sim"><i class="line" style="background:#4285f4"></i>true camera</span>
+                    <span><i class="line" style="background:#00c853"></i>estimated (selected)</span>
+                    <span><i class="line" style="background:#9aa0a6"></i>other methods</span>
+                </div>
+            </div>
+            <div class="card">
+                <h3 id="rMethod">Camera pose cMo</h3>
+                <dl class="readout">
+                    <dt>True t (mm)</dt><dd id="rTt">–</dd>
+                    <dt>True θu (deg)</dt><dd id="rTr">–</dd>
+                    <dt>Estimate t (mm)</dt><dd id="rEt">–</dd>
+                    <dt>Estimate θu (deg)</dt><dd id="rEr">–</dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+
+    <div class="card results">
+        <h3>Comparison (click a row to show that method)</h3>
+        <p class="hint live-only" style="font-size:13px;margin:0 0 6px;color:var(--on-surface-variant)">Live camera: there is no ground truth, so the
+            error columns show how far each method is from LAGRANGE_VIRTUAL_VS.</p>
+        <table class="cmp">
+            <thead><tr><th>Method</th><th id="hPos">Position error (mm)</th><th id="hRot">Rotation error (°)</th><th>Reprojection RMS (px)</th><th>Time (ms)</th><th>Note</th></tr></thead>
+            <tbody id="rows"></tbody>
+        </table>
+    </div>
+
+    <p>Things to try: with no noise every method finds the exact pose. Add 2 px of noise and the linear methods drift
+        while the VVS-based ones stay close. Add a few outliers: every method that uses all the points is pulled away,
+        RANSAC is not (as long as enough points remain). The 4-point square is the hardest case: four points are the
+        minimum, so RANSAC cannot reject any of them. Set the VVS start error high and VIRTUAL_VS alone may stop in a
+        wrong pose, which is why ViSP initialises it with a linear method.</p>
+    <p>Errors are measured against the true pose used to make the image: position error is the distance between the
+        true and estimated translations, rotation error the angle of the rotation between them. Reprojection RMS is
+        ViSP's value over all points, outliers included; time is ViSP's own measure inside WebAssembly. RANSAC uses a
+        threshold in pixels (converted to the normalised image plane) and asks for 60 % of the points to agree.</p>
+    <p>Live camera mode: the page looks for the printed target's four dots (a quick threshold finds dark round spots,
+        the large dot is number 1 and the others follow clockwise), then follows each dot with ViSP's blob tracker
+        <code>vpDot2</code> and, if one dot is lost, searches for it again with <code>searchDotsInArea</code>. Every
+        method then runs on each frame; VIRTUAL_VS alone starts from the previous frame's pose. The camera's focal length
+        comes from the field-of-view setting (about 60° for most laptop webcams), so distances are only as accurate as
+        that setting and the printed size. Video stays in your browser; nothing is uploaded.</p>
+
+    <p class="credits">Pose estimation: ViSP's <code>vpPose</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their licences).
+        The scene is synthetic, no sample data.</p>
+    <p class="credits">Method references: D. DeMenthon, L. Davis, "Model-based object pose in 25 lines of code",
+        International Journal of Computer Vision, 1995. E. Marchand, F. Chaumette, "Virtual visual servoing: a framework
+        for real-time augmented reality", Eurographics 2002.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters, vpMeterPixelConversion } from '../visp/camera.js';
+        import { drawFrame } from '../visp/draw.js';
+        import { startCamera, stopCamera, frameSize, grabGray, intrinsicsFromFov, DotTarget } from './dot_target.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        let W = 640, H = 480;
+        const SIM_CAM = new vpCameraParameters(600, 600, 320, 240);
+        let cam = SIM_CAM;
+        const METHODS = ['LAGRANGE', 'DEMENTHON', 'VIRTUAL_VS', 'DEMENTHON_VIRTUAL_VS', 'LAGRANGE_VIRTUAL_VS',
+            'DEMENTHON_LAGRANGE_VIRTUAL_VS', 'RANSAC'];
+        const params = new URLSearchParams(location.search);
+        if (params.has('thumb')) document.body.classList.add('thumb');
+
+        // ---------- 1. ViSP ----------
+        const V = await createViSP();
+        const pose = new V.Pose();
+        pose.setCamera(cam.get_px(), cam.get_py(), cam.get_u0(), cam.get_v0());
+        const TARGET = await (await fetch('../data/pose/target.json')).json();   // the printable 4-dot target
+
+        // ---------- 2. objects (metres, object frame: x right, y down, z away from a frontal camera) ----------
+        function mulberry32(a) {
+            return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+        }
+        function grid(xs, ys) { const p = []; for (const y of ys) for (const x of xs) p.push([x, y, 0]); return p; }
+        const OBJECTS = {
+            square: { pts: grid([-0.1, 0.1], [-0.1, 0.1]), plane: [[-0.13, -0.13, 0], [0.13, -0.13, 0], [0.13, 0.13, 0], [-0.13, 0.13, 0]] },
+            grid9: { pts: grid([-0.1, 0, 0.1], [-0.1, 0, 0.1]), plane: [[-0.13, -0.13, 0], [0.13, -0.13, 0], [0.13, 0.13, 0], [-0.13, 0.13, 0]] },
+            grid12: { pts: grid([-0.12, -0.04, 0.04, 0.12], [-0.08, 0, 0.08]), plane: [[-0.15, -0.11, 0], [0.15, -0.11, 0], [0.15, 0.11, 0], [-0.15, 0.11, 0]] },
+            cube: { pts: [0, 1, 2, 3, 4, 5, 6, 7].map((b) => [b & 1 ? 0.08 : -0.08, b & 2 ? 0.08 : -0.08, b & 4 ? 0.08 : -0.08]), box: 0.08 },
+            cloud: { pts: (() => { const r = mulberry32(11), p = []; for (let i = 0; i < 12; i++) p.push([0.2 * r() - 0.1, 0.2 * r() - 0.1, 0.2 * r() - 0.1]); return p; })(), box: 0.1 },
+        };
+        const boxSegs = (s) => {                // the 12 edges of a cube of half-size s
+            const segs = [];
+            for (let a = 0; a < 8; a++) for (let k = 0; k < 3; k++) {
+                const b = a | (1 << k);
+                if (b !== a) segs.push([a, b].map((c) => [c & 1 ? s : -s, c & 2 ? s : -s, c & 4 ? s : -s]));
+            }
+            return segs;
+        };
+
+        // ---------- 3. scene state ----------
+        OBJECTS.target = { pts: TARGET.points, plane: [[-0.09, -0.09, 0], [0.09, -0.09, 0], [0.09, 0.09, 0], [-0.09, 0.09, 0]] };
+        let live = false;                         // live camera mode
+        let obj = OBJECTS.grid9, seed = 1, drag = [], results = [], selected = 'LAGRANGE_VIRTUAL_VS';
+        let noiseDir = [], outDisp = [], outOrder = [];
+
+        function makeNoise() {                    // unit gaussian noise and an outlier shift per point, from the seed
+            const r = mulberry32(seed * 7919);
+            const g = () => Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r());
+            const n = obj.pts.length;
+            noiseDir = Array.from({ length: n }, () => [g(), g()]);
+            outDisp = Array.from({ length: n }, () => { const a = 2 * Math.PI * r(), m = 30 + 50 * r(); return [m * Math.cos(a), m * Math.sin(a)]; });
+            outOrder = [...Array(n).keys()].sort(() => r() - 0.5);
+        }
+
+        // camera on a sphere around the object origin, looking at it; returns cMo
+        function lookAt(eye, target, roll = 0) {
+            const z = norm(sub(target, eye));
+            let x = cross([0, 1, 0], z);
+            if (Math.hypot(...x) < 1e-6) x = cross([0, 0, 1], z);
+            x = norm(x);
+            let y = cross(z, x);
+            const c = Math.cos(roll), s = Math.sin(roll);
+            [x, y] = [x.map((v, i) => c * v + s * y[i]), y.map((v, i) => -s * x[i] + c * v)];
+            const R = [x, y, z], M = new vpHomogeneousMatrix();
+            for (let i = 0; i < 3; i++) {
+                for (let j = 0; j < 3; j++) M.set(i, j, R[i][j]);
+                M.set(i, 3, -(R[i][0] * eye[0] + R[i][1] * eye[1] + R[i][2] * eye[2]));
+            }
+            return M;
+        }
+        const sub = (a, b) => a.map((v, i) => v - b[i]);
+        const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+        const orbit = (az, el, d) => [d * Math.sin(az) * Math.cos(el), -d * Math.sin(el), -d * Math.cos(az) * Math.cos(el)];
+
+        function trueCMo() {
+            return lookAt(orbit(vpMath.rad(+$('az').value), vpMath.rad(+$('el').value), +$('dist').value), [0, 0, 0],
+                vpMath.rad(+$('roll').value));
+        }
+        function project(cMo, P) {
+            const c = cMo.applyToPoint(P);
+            if (c[2] < 1e-3) return null;
+            return vpMeterPixelConversion.convertPoint(cam, c[0] / c[2], c[1] / c[2]);
+        }
+        const nOut = () => Math.min(+$('outliers').value, obj.pts.length);
+        function measured(cMo) {                  // true projection + noise + outlier shift + user drag
+            const s = +$('noise').value, out = new Set(outOrder.slice(0, nOut()));
+            return obj.pts.map((P, i) => {
+                const p = project(cMo, P);
+                const o = out.has(i) ? outDisp[i] : [0, 0], d = drag[i] || [0, 0];
+                return { u: p.u + s * noiseDir[i][0] + o[0] + d[0], v: p.v + s * noiseDir[i][1] + o[1] + d[1], out: out.has(i), base: p };
+            });
+        }
+        function poseErr(A, B) {                  // [mm, deg]
+            const a = A.data, b = B.data;
+            const dt = Math.hypot(a[3] - b[3], a[7] - b[7], a[11] - b[11]) * 1000;
+            let tr = 0;
+            for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) tr += a[4 * r + c] * b[4 * r + c];
+            return [dt, vpMath.deg(Math.acos(Math.min(1, Math.max(-1, (tr - 1) / 2))))];
+        }
+
+        // ---------- 4. compute every method ----------
+        let truth, meas;
+        // run every method on the current matches; errors against `ref` (the truth, or in live mode a reference method)
+        function solve(initial, maxTrials, reps) {
+            const n = obj.pts.length;
+            pose.setCamera(cam.get_px(), cam.get_py(), cam.get_u0(), cam.get_v0());
+            pose.setPoints(obj.pts.flat(), meas.flatMap((m) => [m.u, m.v]), true) || console.warn(pose.getLastError());
+            pose.setInitialPose(Array.from(initial.data));
+            pose.setRansac(+$('thr').value / cam.get_px(), Math.max(4, Math.ceil(0.6 * n)), maxTrials);
+            results = METHODS.map((m) => {
+                let r = pose.compute(m), ms = r.ms, k = 1;
+                while (r.ok && ms < 3 && k < reps) { const q = pose.compute(m); ms += q.ms; k++; }  // average short runs
+                const cMo = r.ok ? vpHomogeneousMatrix.fromArray(r.cMo) : null;
+                return { m, ok: r.ok, cMo, dt: NaN, dr: NaN, rms: r.rmsPx, ms: ms / k, inliers: r.inliers, error: r.error };
+            });
+            const ref = live ? results.find((r) => r.m === 'LAGRANGE_VIRTUAL_VS').cMo : truth;
+            if (ref) for (const r of results) if (r.ok) [r.dt, r.dr] = poseErr(r.cMo, ref);
+        }
+        function compute() {
+            if (live) return;
+            truth = trueCMo();
+            meas = measured(truth);
+            // starting pose for VIRTUAL_VS alone: the truth moved by k cm and rotated by 2k degrees (camera frame)
+            const k = +$('guess').value;
+            const D = new vpHomogeneousMatrix([0.01 * k * 0.6, -0.01 * k * 0.48, 0.01 * k * 0.64],
+                [0.3, 0.9, 0.3].map((a) => a / Math.hypot(0.3, 0.9, 0.3) * vpMath.rad(2 * k)));
+            solve(D.mul(truth), 1000, 5);
+            renderTable();
+            draw();
+        }
+
+        // ---------- 5. drawing ----------
+        const ctx = $('view').getContext('2d');
+        const sctx = $('scene').getContext('2d');
+        const sel = () => results.find((r) => r.m === selected);
+
+        function poly(c, pts, close) {
+            c.beginPath();
+            pts.forEach((p, i) => (i ? c.lineTo(p.u, p.v) : c.moveTo(p.u, p.v)));
+            if (close) c.closePath();
+        }
+        function draw() {
+            ctx.fillStyle = '#1b1d1f';
+            ctx.fillRect(0, 0, W, H);
+            if (live) ctx.drawImage(grab.canvas, 0, 0);
+            // the "image": the target as the true camera sees it
+            else if (obj.plane) {
+                const q = obj.plane.map((P) => project(truth, P));
+                if (q.every(Boolean)) { ctx.fillStyle = '#e8eaed'; poly(ctx, q, true); ctx.fill(); }
+            } else {
+                ctx.strokeStyle = '#5f6368'; ctx.lineWidth = 1.5;
+                for (const [A, B] of boxSegs(obj.box)) { const a = project(truth, A), b = project(truth, B); if (a && b) { poly(ctx, [a, b]); ctx.stroke(); } }
+            }
+            ctx.fillStyle = obj.plane ? '#202124' : '#9aa0a6';
+            if (!live) for (const m of meas) { ctx.beginPath(); ctx.arc(m.base.u, m.base.v, 4, 0, 2 * Math.PI); ctx.fill(); }
+
+            const r = sel();
+            if (r && r.ok) {
+                const rp = obj.pts.map((P) => project(r.cMo, P));
+                ctx.strokeStyle = '#ffd54f'; ctx.lineWidth = 1.5;
+                rp.forEach((p, i) => { if (p) { poly(ctx, [p, meas[i]]); ctx.stroke(); } });
+                if (obj.plane) {
+                    const q = obj.plane.map((P) => project(r.cMo, P));
+                    if (q.every(Boolean)) { ctx.strokeStyle = '#00e676'; ctx.lineWidth = 2; poly(ctx, q, true); ctx.stroke(); }
+                } else {
+                    ctx.strokeStyle = 'rgba(0,230,118,.8)'; ctx.lineWidth = 1.5;
+                    for (const [A, B] of boxSegs(obj.box)) { const a = project(r.cMo, A), b = project(r.cMo, B); if (a && b) { poly(ctx, [a, b]); ctx.stroke(); } }
+                }
+                ctx.strokeStyle = '#00e676'; ctx.lineWidth = 2;
+                for (const p of rp) if (p) { ctx.beginPath(); ctx.moveTo(p.u - 6, p.v); ctx.lineTo(p.u + 6, p.v); ctx.moveTo(p.u, p.v - 6); ctx.lineTo(p.u, p.v + 6); ctx.stroke(); }
+                if (live) drawCube(r.cMo);
+                drawFrame(ctx, r.cMo, cam, live ? 0.06 : 0.08, 2);
+            }
+            ctx.lineWidth = 2;
+            ctx.font = '500 13px Roboto, system-ui, sans-serif';
+            meas.forEach((m, i) => {
+                ctx.strokeStyle = m.out ? '#ff5252' : '#00d8ff';
+                ctx.beginPath(); ctx.arc(m.u, m.v, 7, 0, 2 * Math.PI); ctx.stroke();
+                if (live) { ctx.fillStyle = '#00d8ff'; ctx.fillText(String(i + 1), m.u + 10, m.v - 10); }
+            });
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            const label = live && !meas.length ? 'Looking for the 4-dot target…'
+                : r ? (r.ok ? `${r.m}   RMS ${r.rms.toFixed(2)} px` : `${r.m}   failed`) : '';
+            ctx.fillStyle = 'rgba(0,0,0,.6)';
+            ctx.fillRect(8, 8, ctx.measureText(label).width + 16, 26);
+            ctx.fillStyle = r && r.ok ? '#b9f6ca' : live && !meas.length ? '#ffe082' : '#ff8a80';
+            ctx.fillText(label, 16, 26);
+            ctx.restore();
+            drawScene();
+            readouts();
+        }
+
+        // AR: a 6 cm cube standing on the centre of the printed target (object z points into the paper)
+        function drawCube(cMo) {
+            const s = 0.03, P = [0, 1, 2, 3, 4, 5, 6, 7].map((b) => [b & 1 ? s : -s, b & 2 ? s : -s, b & 4 ? -2 * s : 0]);
+            const q = P.map((X) => project(cMo, X));
+            if (!q.every(Boolean)) return;
+            ctx.save();
+            ctx.fillStyle = 'rgba(255,152,0,.25)';
+            poly(ctx, [q[4], q[5], q[7], q[6]], true); ctx.fill();
+            ctx.strokeStyle = '#ff9800'; ctx.lineWidth = 2.5;
+            for (const [A, B] of boxSegs(1)) {
+                const i = (A[0] > 0 ? 1 : 0) + (A[1] > 0 ? 2 : 0) + (A[2] > 0 ? 4 : 0), j = (B[0] > 0 ? 1 : 0) + (B[1] > 0 ? 2 : 0) + (B[2] > 0 ? 4 : 0);
+                poly(ctx, [q[i], q[j]]); ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        // side view: a second (viewer) camera orbiting the scene, plain perspective projection
+        const viewer = { az: vpMath.rad(-115), el: vpMath.rad(28), zoom: 1 };
+        function drawScene() {
+            const cw = sctx.canvas.width, ch = sctx.canvas.height;
+            const css = getComputedStyle(document.documentElement);
+            sctx.fillStyle = css.getPropertyValue('--surface-container');
+            sctx.fillRect(0, 0, cw, ch);
+            const ref = live ? sel()?.cMo || null : truth;
+            const camPos = ref ? ref.inverse().getTranslationVector() : [0, 0, -0.4];
+            const center = [camPos[0] / 2, camPos[1] / 2, camPos[2] / 2];
+            const D = (Math.hypot(...camPos) + 0.25) * 1.0 / viewer.zoom;
+            const vMo = lookAt(orbit(viewer.az, viewer.el, D).map((v, i) => v + center[i]), center);
+            const f = 0.9 * cw;
+            const P2 = (P) => { const c = vMo.applyToPoint(P); return c[2] > 0.01 ? { u: cw / 2 + f * c[0] / c[2], v: ch / 2 + f * c[1] / c[2] } : null; };
+            const line = (A, B, color, w = 2, dash = []) => {
+                const a = P2(A), b = P2(B); if (!a || !b) return;
+                sctx.strokeStyle = color; sctx.lineWidth = w; sctx.setLineDash(dash); poly(sctx, [a, b]); sctx.stroke(); sctx.setLineDash([]);
+            };
+            const fg = css.getPropertyValue('--on-surface-variant');
+            // object
+            if (obj.plane) {
+                const q = obj.plane.map(P2);
+                if (q.every(Boolean)) { sctx.fillStyle = 'rgba(128,134,139,.25)'; poly(sctx, q, true); sctx.fill(); sctx.strokeStyle = fg; sctx.lineWidth = 1; sctx.stroke(); }
+            } else for (const [A, B] of boxSegs(obj.box)) line(A, B, fg, 1, [4, 4]);
+            line([0, 0, 0], [0.1, 0, 0], '#ea4335'); line([0, 0, 0], [0, 0.1, 0], '#34a853'); line([0, 0, 0], [0, 0, 0.1], '#4285f4');
+            sctx.fillStyle = css.getPropertyValue('--on-surface');
+            for (const P of obj.pts) { const p = P2(P); if (p) { sctx.beginPath(); sctx.arc(p.u, p.v, 3, 0, 2 * Math.PI); sctx.fill(); } }
+            // sight lines of the true camera
+            if (ref) for (const P of obj.pts) line(Array.from(camPos), P, live ? 'rgba(0,200,83,.3)' : 'rgba(66,133,244,.25)', 1);
+            const frustum = (cMo, color, w, dash) => {
+                const oMc = cMo.inverse(), C = Array.from(oMc.getTranslationVector()), s = 0.08;
+                const k = [[0, 0], [W, 0], [W, H], [0, H]].map(([u, v]) => Array.from(oMc.applyToPoint([(u - cam.get_u0()) / cam.get_px() * s, (v - cam.get_v0()) / cam.get_py() * s, s])));
+                k.forEach((K, i) => { line(C, K, color, w, dash); line(K, k[(i + 1) % 4], color, w, dash); });
+                const up = Array.from(oMc.applyToPoint([0, -1.4 * cam.get_v0() / cam.get_py() * s, s]));  // "up" mark over the top edge
+                line(k[0], up, color, w, dash); line(k[1], up, color, w, dash);
+            };
+            for (const r of results) if (r.ok && r.m !== selected) frustum(r.cMo, 'rgba(154,160,166,.7)', 1, []);
+            if (!live) frustum(truth, '#4285f4', 2.5, []);
+            const r = sel();
+            if (r && r.ok) frustum(r.cMo, '#00c853', 2, [6, 4]);
+        }
+
+        function readouts() {
+            const fmt = (M) => [Array.from(M.getTranslationVector(), (v) => (v * 1000).toFixed(1)).join(', '),
+                Array.from(M.getThetaUVector(), (v) => vpMath.deg(v).toFixed(1)).join(', ')];
+            const [tt, tr] = live ? ['– (live camera)', '–'] : fmt(truth);
+            $('rTt').textContent = tt; $('rTr').textContent = tr;
+            const r = sel();
+            $('rMethod').textContent = `Camera pose cMo: truth and ${selected}`;
+            const [et, er] = r && r.ok ? fmt(r.cMo) : [live ? '–' : 'failed', '–'];
+            $('rEt').textContent = et; $('rEr').textContent = er;
+        }
+
+        function renderTable() {
+            const n = obj.pts.length;
+            $('rows').innerHTML = results.map((r) => {
+                const note = !r.ok ? `failed: ${r.error || 'no pose'}`
+                    : r.m === 'RANSAC' ? `${r.inliers.length} of ${n} points kept as inliers`
+                    : r.m === 'VIRTUAL_VS' ? (live ? 'starts from the previous frame' : 'starts from the shifted true pose')
+                    : r.m.endsWith('_VIRTUAL_VS') ? 'linear start, then VVS' : 'linear, no start needed';
+                const c = (v, d, bad) => `<td class="${bad ? 'bad' : ''}">${Number.isFinite(v) ? v.toFixed(d) : '–'}</td>`;
+                return `<tr data-m="${r.m}" class="${r.m === selected ? 'sel' : ''}">` +
+                    `<td><label><input type="radio" name="m" ${r.m === selected ? 'checked' : ''}> ${r.m}</label></td>` +
+                    c(r.dt, 1, r.dt > 20) + c(r.dr, 2, r.dr > 2) + c(r.ok ? r.rms : NaN, 2, r.rms > 5) + c(r.ms, 3) +
+                    `<td class="note">${note}</td></tr>`;
+            }).join('');
+        }
+        $('rows').addEventListener('pointerdown', (e) => {
+            const tr = e.target.closest('tr'); if (!tr) return;
+            selected = tr.dataset.m;
+            renderTable(); draw();
+        });
+
+        // ---------- 6. controls ----------
+        const OUT = { az: (v) => `${v}°`, el: (v) => `${v}°`, roll: (v) => `${v}°`, dist: (v) => `${(+v).toFixed(2)} m`,
+            noise: (v) => `${(+v).toFixed(1)} px`, outliers: (v) => v, thr: (v) => `${v} px`, guess: (v) => `${v} cm, ${2 * v}°` };
+        let pending = 0;
+        const schedule = () => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; compute(); }); };
+        for (const id of Object.keys(OUT)) {
+            const upd = () => { $(id + 'Out').textContent = OUT[id]($(id).value); };
+            upd();
+            $(id).addEventListener('input', () => { upd(); schedule(); });
+        }
+        function setObject() {
+            obj = OBJECTS[$('object').value];
+            drag = [];
+            $('outliers').max = Math.floor(obj.pts.length / 2);
+            if (+$('outliers').value > +$('outliers').max) $('outliers').value = $('outliers').max;
+            $('outliersOut').textContent = $('outliers').value;
+            makeNoise();
+            compute();
+        }
+        $('object').addEventListener('change', setObject);
+        $('reseed').onclick = () => { seed++; makeNoise(); compute(); };
+        $('undrag').onclick = () => { drag = []; compute(); };
+
+        // drag measured points in the camera view
+        const view = $('view');
+        let dragging = -1;
+        const toCanvas = (e) => { const b = view.getBoundingClientRect(); return [(e.clientX - b.left) * W / b.width, (e.clientY - b.top) * H / b.height]; };
+        view.addEventListener('pointerdown', (e) => {
+            if (live) return;
+            const [x, y] = toCanvas(e);
+            let best = -1, bd = 14;
+            meas.forEach((m, i) => { const d = Math.hypot(m.u - x, m.v - y); if (d < bd) { bd = d; best = i; } });
+            if (best < 0) return;
+            dragging = best;
+            view.setPointerCapture(e.pointerId);
+            view.classList.add('grab');
+        });
+        view.addEventListener('pointermove', (e) => {
+            if (dragging < 0) return;
+            const [x, y] = toCanvas(e), m = meas[dragging];
+            const d = drag[dragging] || [0, 0];
+            drag[dragging] = [d[0] + x - m.u, d[1] + y - m.v];
+            m.u = x; m.v = y;
+            schedule();
+        });
+        const endDrag = () => { dragging = -1; view.classList.remove('grab'); };
+        view.addEventListener('pointerup', endDrag);
+        view.addEventListener('pointercancel', endDrag);
+
+        // orbit the side view
+        const scene = $('scene');
+        let orbitFrom = null;
+        scene.addEventListener('pointerdown', (e) => { orbitFrom = [e.clientX, e.clientY, viewer.az, viewer.el]; scene.setPointerCapture(e.pointerId); });
+        scene.addEventListener('pointermove', (e) => {
+            if (!orbitFrom) return;
+            viewer.az = orbitFrom[2] - (e.clientX - orbitFrom[0]) * 0.01;
+            viewer.el = Math.max(-1.45, Math.min(1.45, orbitFrom[3] + (e.clientY - orbitFrom[1]) * 0.01));
+            drawScene();
+        });
+        scene.addEventListener('pointerup', () => { orbitFrom = null; });
+        scene.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            viewer.zoom = Math.max(0.4, Math.min(4, viewer.zoom * Math.exp(-e.deltaY * 0.001)));
+            drawScene();
+        }, { passive: false });
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawScene);
+
+        // ---------- 7. live camera ----------
+        const video = document.createElement('video');
+        const grab = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        const dots = new DotTarget(V);
+        let raf = 0, lastPose = null, frameNo = 0;
+        const camMsg = (t, warn = false) => { $('camMsg').textContent = t; $('camMsg').classList.toggle('warn', warn); };
+        function setIntrinsics() {
+            const k = intrinsicsFromFov(W, H, +$('fov').value);
+            cam = new vpCameraParameters(k.px, k.py, k.u0, k.v0);
+        }
+        $('fovOut').textContent = `${$('fov').value}°`;
+        $('fov').addEventListener('input', () => { $('fovOut').textContent = `${$('fov').value}°`; if (live) setIntrinsics(); });
+        async function cameraOn() {
+            $('camOn').disabled = true;
+            try { await startCamera(video); }
+            catch (e) { camMsg(e.message, true); $('camOn').disabled = false; return; }
+            live = true;
+            document.body.classList.add('live');
+            ({ w: W, h: H } = frameSize(video));
+            view.width = grab.canvas.width = W; view.height = grab.canvas.height = H;
+            setIntrinsics();
+            obj = OBJECTS.target; meas = []; results = []; lastPose = null;
+            $('hPos').textContent = 'Δ position (mm)'; $('hRot').textContent = 'Δ rotation (°)';
+            $('camOn').hidden = true; $('camOn').disabled = false; $('camOff').hidden = false;
+            camMsg('Show the printed target to the camera. Dot 1 is the large one.');
+            raf = requestAnimationFrame(liveFrame);
+        }
+        function cameraOff() {
+            live = false;
+            cancelAnimationFrame(raf);
+            stopCamera(video);
+            dots.reset();
+            document.body.classList.remove('live');
+            W = 640; H = 480; view.width = W; view.height = H; cam = SIM_CAM;
+            $('hPos').textContent = 'Position error (mm)'; $('hRot').textContent = 'Rotation error (°)';
+            $('camOn').hidden = false; $('camOff').hidden = true;
+            camMsg('Print the 4-dot target at 100 %, then show it to your camera.');
+            setObject();
+        }
+        function liveFrame() {
+            if (!live) return;
+            if (video.readyState >= 2) {
+                const g = grabGray(video, grab, W, H);
+                const pts = dots.process(g, W, H);
+                if (pts) {
+                    meas = pts.map((p) => ({ u: p.u, v: p.v, out: false }));
+                    solve(lastPose || lookAt([0, 0, -0.4], [0, 0, 0]), 200, 1);
+                    const ref = results.find((r) => r.m === 'LAGRANGE_VIRTUAL_VS');
+                    lastPose = ref.ok ? ref.cMo : null;
+                } else { meas = []; results = []; lastPose = null; }
+                if (frameNo++ % 6 === 0 || !pts) renderTable();       // the table every few frames, so it stays readable
+                draw();
+            }
+            raf = requestAnimationFrame(liveFrame);
+        }
+        $('camOn').onclick = cameraOn;
+        $('camOff').onclick = cameraOff;
+
+        setObject();
+        status.textContent = 'ViSP ready (WebAssembly)';
+    </script>
+</body>
+
+</html>

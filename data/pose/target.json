@@ -1,0 +1,32 @@
+{
+  "description": "4-dot target printed from printable_target.pdf at 100 %. Object frame: origin at the square centre, x right, y down the page, z into the paper. Dot 1 is the large one; the others follow clockwise.",
+  "units": "m",
+  "points": [
+    [
+      -0.06,
+      -0.06,
+      0
+    ],
+    [
+      0.06,
+      -0.06,
+      0
+    ],
+    [
+      0.06,
+      0.06,
+      0
+    ],
+    [
+      -0.06,
+      0.06,
+      0
+    ]
+  ],
+  "diameters": [
+    0.03,
+    0.02,
+    0.02,
+    0.02
+  ]
+}

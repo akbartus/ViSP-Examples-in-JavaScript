@@ -1,0 +1,223 @@
+{
+  "name": "Printed cardboard box (rendered)",
+  "frames": 300,
+  "fps": 30.0,
+  "video": "video.mp4",
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 600.0,
+    "fy": 600.0,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion": null,
+    "dir": "frames",
+    "ext": "jpg",
+    "format": "8-bit sRGB JPEG, NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i"
+  },
+  "gt_poses": "gt_poses.json",
+  "reference": [
+    {
+      "image": "reference/ref_0.jpg",
+      "cMo": [
+        [
+          0.64278761,
+          -0.766044443,
+          0.0,
+          0.0
+        ],
+        [
+          -0.492403877,
+          -0.413175911,
+          -0.766044443,
+          0.030641778
+        ],
+        [
+          0.586824089,
+          0.492403877,
+          -0.64278761,
+          0.365711504
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "view": {
+        "azimuth_deg": -140.0,
+        "elevation_deg": 40.0,
+        "distance_m": 0.34
+      }
+    },
+    {
+      "image": "reference/ref_1.jpg",
+      "cMo": [
+        [
+          0.996194698,
+          0.087155743,
+          -0.0,
+          -0.0
+        ],
+        [
+          0.062694595,
+          -0.716602495,
+          -0.69465837,
+          0.027786335
+        ],
+        [
+          -0.060543466,
+          0.692014986,
+          -0.7193398,
+          0.368773592
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "view": {
+        "azimuth_deg": -85.0,
+        "elevation_deg": 46.0,
+        "distance_m": 0.34
+      }
+    },
+    {
+      "image": "reference/ref_2.jpg",
+      "cMo": [
+        [
+          0.5,
+          0.866025404,
+          -0.0,
+          0.0
+        ],
+        [
+          0.556670399,
+          -0.321393805,
+          -0.766044443,
+          0.030641778
+        ],
+        [
+          -0.663413948,
+          0.383022222,
+          -0.64278761,
+          0.365711504
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "view": {
+        "azimuth_deg": -30.0,
+        "elevation_deg": 40.0,
+        "distance_m": 0.34
+      }
+    },
+    {
+      "image": "reference/ref_3.jpg",
+      "cMo": [
+        [
+          -0.422618262,
+          0.906307787,
+          0.0,
+          -0.0
+        ],
+        [
+          0.651943263,
+          0.304006136,
+          -0.69465837,
+          0.027786335
+        ],
+        [
+          -0.62957429,
+          -0.293575313,
+          -0.7193398,
+          0.368773592
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "view": {
+        "azimuth_deg": 25.0,
+        "elevation_deg": 46.0,
+        "distance_m": 0.34
+      }
+    },
+    {
+      "image": "reference/ref_4.jpg",
+      "cMo": [
+        [
+          -0.984807753,
+          0.173648178,
+          0.0,
+          -0.0
+        ],
+        [
+          0.111618897,
+          0.633022222,
+          -0.766044443,
+          0.030641778
+        ],
+        [
+          -0.133022222,
+          -0.754406507,
+          -0.64278761,
+          0.365711504
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "view": {
+        "azimuth_deg": 80.0,
+        "elevation_deg": 40.0,
+        "distance_m": 0.34
+      }
+    }
+  ],
+  "reference_note": "views with known pose for keypoint learning (not frames of the sequence)",
+  "box_out_of_view": {
+    "seconds": [
+      5.75,
+      6.35
+    ],
+    "frames": [
+      173,
+      190
+    ]
+  },
+  "box_out_of_view_note": "the camera swings away and back; the box is fully outside the image in these frames",
+  "model": {
+    "dir": "model",
+    "cao": "box.cao",
+    "init": "box.init",
+    "config_color": "box.xml",
+    "size_m": [
+      0.165,
+      0.068,
+      0.08
+    ]
+  },
+  "faces": {
+    "top": "pseudo-glyph rows + star emblem",
+    "front (y=-0.034)": "rectangle mosaic",
+    "back (y=+0.034)": "scattered shapes",
+    "left (x=-0.0825)": "block pattern + pseudo-glyphs",
+    "right (x=+0.0825)": "shapes + block pattern"
+  },
+  "generator": "tools/asset_generators/box_gen.py",
+  "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
+}

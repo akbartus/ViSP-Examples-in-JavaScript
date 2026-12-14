@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blob tracking - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Blob tracking with ViSP's vpDot2: learn one dot, find the others like it, track them all and draw their
+// centre of gravity and bounding box. Serve the project folder over http and open blob_tracking/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/blob/';
+const status = document.getElementById('status');
+const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
+
+// 1. Load ViSP compiled to WebAssembly and the sequence description (frame count, dot seeds in frame 0)
+const V = await createViSP();
+const man = await (await fetch(DATA + 'manifest.json')).json();
+const W = man.color.width, H = man.color.height;
+
+// 2. Load all frames (JPEG) as images
+const pad = (i) => String(i).padStart(4, '0');
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  const img = new Image();
+  await new Promise((ok) => { img.onload = ok; img.src = `${DATA}frames/${pad(i)}.jpg`; });
+  frames.push(img);
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// the tracker takes RGBA pixels (ImageData.data) and converts them to grey
+const pixels = (img) => { ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+
+// 3. Learn dot A from its seed, then search the image for blobs like it and track each one
+let dots = [];
+function init() {
+  dots.forEach((d) => d.delete());
+  const rgba = pixels(frames[0]);
+  const A = man.dots[0];
+  const first = new V.DotBlob();
+  first.initTracking(rgba, W, H, A.seed[0], A.seed[1], 0);          // seed inside the blob, size unknown
+  const found = first.searchDotsInArea(rgba, W, H, 0, 0, 0, 0);     // whole image; may include dot A itself
+  dots = [first];
+  for (const f of found) {
+    const c = first.getCog();
+    if (Math.hypot(f.u - c.u, f.v - c.v) < 3) continue;
+    const d = new V.DotBlob();
+    if (d.initTracking(rgba, W, H, f.u, f.v, 0)) dots.push(d); else d.delete();
+  }
+}
+init();
+status.textContent = `Tracking ${dots.length} dots…`;
+
+// 4. Track each frame, then draw the centre of gravity and the bounding box of every dot
+let i = 1;
+function loop() {
+  const rgba = pixels(frames[i]);                               // the frame is now drawn on the canvas
+  const t0 = performance.now();
+  for (const d of dots) if (!d.track(rgba, W, H)) console.warn(d.getLastError());
+  const ms = performance.now() - t0;
+  ctx.lineWidth = 2;
+  for (const d of dots) {
+    const c = d.getCog(), bb = d.getBBox();
+    ctx.strokeStyle = '#ffd400';
+    ctx.strokeRect(bb.left, bb.top, bb.width, bb.height);
+    ctx.strokeStyle = '#00e676';
+    ctx.beginPath(); ctx.moveTo(c.u - 6, c.v); ctx.lineTo(c.u + 6, c.v); ctx.moveTo(c.u, c.v - 6); ctx.lineTo(c.u, c.v + 6); ctx.stroke();
+  }
+  const a = dots[0].getArea(), m = dots[0].getMoments();
+  ctx.fillStyle = '#b9f6ca';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${frames.length}  ${dots.length} dots  ${ms.toFixed(2)} ms  dot 1: area ${a.toFixed(0)} px, n20 ${m.n20.toFixed(1)} n11 ${m.n11.toFixed(1)} n02 ${m.n02.toFixed(1)}`, 12, 24);
+
+  // 5. Next frame; at the end start again from the seeds
+  i = (i + 1) % frames.length;
+  if (i === 0) { init(); i = 1; }
+  setTimeout(loop, 33);                                         // about 30 frames per second
+}
+loop();
+</script>
+</body>
+</html>

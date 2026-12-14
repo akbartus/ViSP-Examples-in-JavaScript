@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ViSP JavaScript Examples</title>
+    <meta name="description" content="ViSP's visual tracking and visual servoing in the browser: plain HTML and JavaScript with ViSP compiled to WebAssembly.">
+    <link rel="stylesheet" href="assets/style.css">
+    <script src="assets/ui.js"></script>
+    <style>
+        .app-bar .back { display: none; }   /* this is the gallery itself */
+        .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+        .thumb-ph { display: flex; align-items: center; justify-content: center; width: calc(100% + 40px); margin: -18px -20px 8px;
+            aspect-ratio: 16 / 10; background: #10141a; color: #8ab4f8; }
+        .thumb-ph svg { width: 56px; height: 56px; }
+    </style>
+</head>
+
+<body>
+    <h1>ViSP JavaScript Examples</h1>
+    <p class="lead">Model-based 3D tracking, moving edges, pose estimation and visual servoing running entirely in the
+        browser. Each example is a plain HTML page with JavaScript; the algorithms are
+        <a href="https://visp.inria.fr">ViSP</a>'s own C++ code compiled to WebAssembly. No install, no build step, no
+        server-side code. Every page includes sample data, so it works without a camera.</p>
+    <p>This is an unofficial port for learning. ViSP is developed by Inria (Rainbow team) and is distributed under the
+        GNU GPL; this project is GPL-3.0-or-later.</p>
+
+    <h2 class="section-title"><span class="sec-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z"/><path d="M3.5 7.25L12 12l8.5-4.75M12 12v9.5"/></svg></span>Model-based 3D tracking</h2>
+    <div class="grid">
+        <a class="tile" href="castle_tracking/index.html"><img class="thumb" src="thumbs/castle_tracking__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Castle tracking (RGB-D)</b><span>Track a small castle from its CAD model with edges, corners and depth; switch the cues on and off and watch the pose</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Depth</span><span class="tag">Webcam</span></div></a>
+            <a class="tile" href="car_rgbd_tracking/index.html"><img class="thumb" src="thumbs/car_rgbd_tracking__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Toy car tracking (RGB-D, rendered)</b><span>The same RGB-D tracker on a toy car we render ourselves, colour plus simulated depth sensor, so every cue is measured against the true pose</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Depth</span><span class="tag">Ground truth</span><span class="tag">Webcam</span></div></a>
+        <a class="tile" href="brick_square_tracking/index.html"><img class="thumb" src="thumbs/brick_square_tracking__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Toy-brick square tracking</b><span>A model built from four bricks: multi-part CAD models and hidden edges, with the tracking error measured against the true pose</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Ground truth</span><span class="tag">Webcam</span></div></a>
+        <a class="tile" href="box_tracking/index.html"><img class="thumb" src="thumbs/box_tracking__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Box tracking with automatic start</b><span>Find a box by its learned keypoints (ORB), then track it; re-detect automatically when tracking is lost</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Ground truth</span><span class="tag">Webcam</span><span class="tag">Printable box</span></div></a>
+    </div>
+
+    <h2 class="section-title"><span class="sec-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span>2D tracking</h2>
+    <div class="grid">
+        <a class="tile" href="moving_edges_line/index.html"><img class="thumb" src="thumbs/moving_edges_line__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Moving-edges line tracking</b><span>Follow a straight edge by searching along its normal, frame after frame</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Webcam</span></div></a>
+        <a class="tile" href="moving_edges_ellipse/index.html"><img class="thumb" src="thumbs/moving_edges_ellipse__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Moving-edges ellipse tracking</b><span>Track a circle seen in perspective as an ellipse</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Webcam</span></div></a>
+        <a class="tile" href="blob_tracking/index.html"><img class="thumb" src="thumbs/blob_tracking__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Blob tracking</b><span>Find and track dots by their image moments; four dots give the card's 3D pose</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Webcam</span><span class="tag">Printable target</span></div></a>
+        <a class="tile" href="template_tracking/index.html"><img class="thumb" src="thumbs/template_tracking__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Template tracking</b><span>Track an image patch by warping it to fit the pixels (SSD / ZNCC, inverse compositional), with an AR overlay</span><div class="tags"><span class="tag">Sample video</span><span class="tag">Webcam</span><span class="tag">Printable poster</span></div></a>
+    </div>
+
+    <h2 class="section-title"><span class="sec-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="14" height="14" rx="2"/><path d="M16.5 10l5-3v10l-5-3z"/></svg></span>Pose estimation & visual servoing</h2>
+    <div class="grid">
+        <a class="tile" href="pose_from_points/index.html"><img class="thumb" src="thumbs/pose_from_points__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Pose from points</b><span>Compare ViSP's pose methods (Lagrange, Dementhon, virtual visual servoing, RANSAC) with noise and outliers</span><div class="tags"><span class="tag">Simulation</span><span class="tag">Webcam</span><span class="tag">Printable target</span></div></a>
+        <a class="tile" href="visual_servoing/index.html"><img class="thumb" src="thumbs/visual_servoing__index.jpg" alt="" loading="lazy" onerror="this.remove()"><b>Visual servoing simulator</b><span>A virtual camera moves itself until what it sees matches a goal image (IBVS and PBVS); with a webcam, you are the robot</span><div class="tags"><span class="tag">Simulation</span><span class="tag">Webcam</span><span class="tag">Printable target</span></div></a>
+    </div>
+
+    <h2 class="section-title">About</h2>
+    <p>ViSP (Visual Servoing Platform) is open-source software from Inria; see <a href="https://visp.inria.fr">visp.inria.fr</a>
+        and <a href="https://github.com/lagadic/visp">github.com/lagadic/visp</a>. The WebAssembly build, its sources and
+        the third-party licences are in the <code>wasm/</code> folder; sample data and its credits are in <code>data/</code>.</p>
+</body>
+
+</html>

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Core library test: castle model overlay</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .stage { position: relative; display: inline-block; }
+    #checks .pass { color: var(--success); font-weight: 700; }
+    #checks .fail { color: var(--error); font-weight: 700; }
+    .legend span { display: inline-block; width: 22px; height: 3px; vertical-align: middle; margin: 0 6px 0 12px; }
+  </style>
+</head>
+<body>
+  <h1>Core library test</h1>
+  <p>Castle model (<code>data/castle/model/chateau.cao</code>) at <code>init_cMo</code> on colour frame 0.</p>
+  <figure>
+    <div class="stage"><canvas id="view" width="640" height="480"></canvas></div>
+    <figcaption class="legend">
+      <span style="background:#00e000"></span>visible edges
+      <span style="background:rgba(255,60,60,.75)"></span>hidden edges (dashed)
+      <span style="background:#ff2020"></span>x <span style="background:#20d020"></span>y <span style="background:#2060ff"></span>z
+    </figcaption>
+  </figure>
+  <h2>Unit checks</h2>
+  <pre id="checks"></pre>
+  <h2>Model</h2>
+  <pre id="info"></pre>
+
+  <script type="module">
+    import { vpHomogeneousMatrix, vpRotationMatrix, vpThetaUVector, vpExponentialMap, vpMatrix, vpRobust, vpMath } from '../visp/math.js';
+    import { vpCameraParameters, vpMeterPixelConversion, vpPixelMeterConversion } from '../visp/camera.js';
+    import { loadCAOModel } from '../visp/cao.js';
+    import { vpMbEdgeModel, vpPolygon3D } from '../visp/model.js';
+    import { drawImage, drawModelEdges, drawFrame } from '../visp/draw.js';
+
+    const out = document.getElementById('checks');
+    const results = [];
+    function check(name, ok, detail = '') {
+      results.push(ok);
+      const s = document.createElement('span');
+      s.className = ok ? 'pass' : 'fail';
+      s.textContent = ok ? 'PASS' : 'FAIL';
+      out.append(s, ` ${name}${detail ? '  (' + detail + ')' : ''}\n`);
+    }
+    const maxDiff = (a, b) => Math.max(...Array.from(a, (v, i) => Math.abs(v - b[i])));
+
+    // ---- numeric unit checks ----
+    {
+      // expMap round trip
+      const v = [0.1, -0.2, 0.3, 0.4, -0.5, 0.6];
+      const M = vpExponentialMap.direct(v, 1);
+      const v2 = vpExponentialMap.inverse(M, 1);
+      check('vpExponentialMap direct/inverse round-trip', maxDiff(v, v2) < 1e-10, 'max err ' + maxDiff(v, v2).toExponential(2));
+      const vs = [1e-6, 0, 0, 0, 0, 1e-7];
+      check('vpExponentialMap small-angle round-trip', maxDiff(vs, vpExponentialMap.inverse(vpExponentialMap.direct(vs))) < 1e-15);
+      const vdt = vpExponentialMap.inverse(vpExponentialMap.direct(v, 0.04), 0.04);
+      check('vpExponentialMap with delta_t = 0.04', maxDiff(v, vdt) < 1e-10);
+
+      // thetaU <-> R
+      for (const tu of [[0.2, -0.3, 0.5], [0, 0, 0], [Math.PI * 0.999, 0, 0], [0, Math.PI - 1e-6, 0], [1.2, 1.0, -0.4]]) {
+        const R = vpRotationMatrix.fromThetaU(tu);
+        const tu2 = vpThetaUVector.buildFrom(R);
+        const RtR = R.t().mul(R).data;
+        const orth = maxDiff(RtR, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        check(`thetaU -> R -> thetaU [${tu.map((x) => x.toFixed(3))}]`, maxDiff(tu, tu2) < 1e-6 && orth < 1e-12, 'err ' + maxDiff(tu, tu2).toExponential(2));
+      }
+
+      // homogeneous inverse and compose
+      const M1 = new vpHomogeneousMatrix([0.1, 0.2, 0.3], [0.3, -0.2, 0.9]);
+      const I = M1.mul(M1.inverse());
+      check('vpHomogeneousMatrix M * M^-1 = I', maxDiff(I.data, new vpHomogeneousMatrix().data) < 1e-14);
+      const P = [0.05, -0.02, 0.4];
+      const back = M1.inverse().applyToPoint(M1.applyToPoint(P));
+      check('vpHomogeneousMatrix point transform round-trip', maxDiff(P, back) < 1e-14);
+      const pv = M1.toPoseVector();
+      check('vpHomogeneousMatrix <-> vpPoseVector', maxDiff(vpHomogeneousMatrix.fromPoseVector(pv).data, M1.data) < 1e-14);
+
+      // dense inverse / pseudo-inverse
+      const A = vpMatrix.fromRows([[4, 1, 2], [1, 5, 3], [2, 3, 6]]);
+      check('vpMatrix inverseByLU', maxDiff(A.mul(A.inverse()).data, vpMatrix.eye(3).data) < 1e-12);
+      const B = vpMatrix.fromRows([[1, 2], [3, 4], [5, 6], [7, 9]]);
+      const Bp = B.pseudoInverse();
+      check('vpMatrix pseudoInverse (A A+ A = A)', maxDiff(B.mul(Bp).mul(B).data, B.data) < 1e-12 && Bp.rank === 2);
+      const ref = B.AtA().inverse().mul(B.t());
+      check('vpMatrix pseudoInverse = (AtA)^-1 At', maxDiff(Bp.data, ref.data) < 1e-10);
+      const S = vpMatrix.fromRows([[1, 2, 3], [2, 4, 6], [1, 0, 1]]);
+      check('vpMatrix pseudoInverse rank-deficient (rank 2)', S.pseudoInverse().rank === 2 && maxDiff(S.mul(S.pseudoInverse()).mul(S).data, S.data) < 1e-10);
+
+      // robust
+      const res = [0.01, -0.02, 0.015, 0.0, -0.01, 0.02, 1.5, -0.005];
+      const w = new vpRobust().MEstimator(vpRobust.TUKEY, res);
+      check('vpRobust Tukey rejects outlier', w[6] === 0 && w[0] > 0.5, 'w=' + Array.from(w, (x) => x.toFixed(2)).join(','));
+      const wh = new vpRobust().MEstimator(vpRobust.HUBER, res);
+      check('vpRobust Huber down-weights outlier', wh[6] < 0.1 && wh[3] === 1);
+
+      // pixel <-> meter
+      const cam = new vpCameraParameters(600, 610, 320, 240);
+      const ip = vpMeterPixelConversion.convertPoint(cam, 0.1, -0.05);
+      const xm = vpPixelMeterConversion.convertPoint(cam, ip.u, ip.v);
+      check('vpMeterPixelConversion <-> vpPixelMeterConversion', Math.abs(xm.x - 0.1) < 1e-15 && Math.abs(xm.y + 0.05) < 1e-15);
+    }
+
+    // ---- castle overlay ----
+    const info = document.getElementById('info');
+    try {
+      const base = new URL('../data/castle/', location.href);
+      const manifest = await (await fetch(new URL('manifest.json', base))).json();
+      const c = manifest.color;
+      const cam = new vpCameraParameters(c.fx, c.fy, c.cx, c.cy);
+      const cMo = vpHomogeneousMatrix.fromArray(manifest.init_cMo);
+      const cMo_pos = vpHomogeneousMatrix.fromPoseVector(manifest.init_cMo_pose_vector);
+      check('init_cMo matrix == chateau.0.pos pose vector', maxDiff(cMo.data, cMo_pos.data) < 1e-8);
+
+      // tracker face settings from chateau.xml
+      const xml = new DOMParser().parseFromString(await (await fetch(new URL(`${manifest.model.dir}/${manifest.model.config_color}`, base))).text(), 'text/xml');
+      const num = (tag, d) => { const e = xml.querySelector(tag); return e ? parseFloat(e.textContent) : d; };
+      let clip = vpPolygon3D.NEAR_CLIPPING | vpPolygon3D.FAR_CLIPPING;
+      if (num('fov_clipping', 0)) clip |= vpPolygon3D.FOV_CLIPPING;
+      const opts = {
+        angleAppears: vpMath.rad(num('angle_appear', 89)), angleDisappears: vpMath.rad(num('angle_disappear', 89)),
+        clippingFlag: clip, distNearClip: num('near_clipping', 0.001), distFarClip: num('far_clipping', 100),
+      };
+
+      const cao = await loadCAOModel(new URL(`${manifest.model.dir}/${manifest.model.cao}`, base).href);
+      const model = new vpMbEdgeModel(cao, opts);
+      const vis = model.computeVisibility(cMo, cam, c.width, c.height);
+
+      const img = new Image();
+      img.src = new URL(`${c.dir}/0000.${c.ext}`, base).href;
+      await img.decode();
+      const canvas = document.getElementById('view');
+      canvas.width = c.width; canvas.height = c.height;
+      const ctx = canvas.getContext('2d');
+      drawImage(ctx, img);
+      const n = drawModelEdges(ctx, model, cMo, cam, c.width, c.height);
+      drawFrame(ctx, cMo, cam, 0.05);
+
+      check('model loaded (4 included parts)', cao.files.length === 5 && cao.polygons.length > 0, `${cao.polygons.length} polygons, ${model.lines.length} lines`);
+      check('some faces visible, some hidden', vis.nbVisibleFaces > 0 && vis.nbVisibleFaces < model.faces.size(), `${vis.nbVisibleFaces}/${model.faces.size()} visible`);
+      info.textContent = [
+        `files: ${cao.files.map((f) => f.split('/').slice(-2).join('/')).join(', ')}`,
+        `counts: ${JSON.stringify(cao.counts)}`,
+        `settings: appear ${vpMath.deg(opts.angleAppears)} deg, disappear ${vpMath.deg(opts.angleDisappears)} deg, clipping flag ${clip}, near ${opts.distNearClip}, far ${opts.distFarClip}`,
+        `faces visible: ${vis.nbVisibleFaces}/${model.faces.size()}; drawn segments: ${n.visible} visible, ${n.hidden} hidden`,
+        ...model.faces.getPolygon().map((p) => `  face ${p.index} ${p.name.padEnd(18)} ${p.isVisible() ? 'visible' : 'hidden '} angle ${p.lastAngle !== undefined ? vpMath.deg(p.lastAngle).toFixed(1) : '-'} deg`),
+        `cMo:\n${cMo.toString(5)}`,
+      ].join('\n');
+    } catch (e) {
+      check('castle overlay', false, e.message);
+      console.error(e);
+    }
+    document.title = (results.every(Boolean) ? 'PASS' : 'FAIL') + ' - core test';
+    window.__coreResults = { pass: results.filter(Boolean).length, total: results.length };
+  </script>
+</body>
+</html>

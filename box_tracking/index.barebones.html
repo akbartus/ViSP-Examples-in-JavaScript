@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Box tracking with automatic start - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Detect the rendered box with ORB keypoints (no click, no marker), track it with the model-based tracker,
+// detect again when tracking is lost. Serve the project folder over http and open box_tracking/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/box/';
+const LOST_DEG = 30, MIN_INLIERS = 15;
+const status = document.getElementById('status');
+const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
+const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+const loadImg = (src) => new Promise((ok) => { const img = new Image(); img.onload = () => ok(img); img.src = src; });
+
+// 1. Load ViSP compiled to WebAssembly and the sequence description (intrinsics, reference views and their poses)
+const V = await createViSP();
+const man = await (await fetch(DATA + 'manifest.json')).json();
+const C = man.color, W = C.width, H = C.height;
+
+// 2. Copy the CAD model and the tracker settings into the WebAssembly file system
+V.FS.mkdirTree('/box');
+for (const f of ['box.cao', 'box.xml']) V.FS.writeFile('/box/' + f, await bytes(DATA + 'model/' + f));
+
+// the detector and the tracker take RGBA pixels (ImageData.data) and convert them to grey
+const pixels = (img) => { ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+
+// 3. Learning: ORB keypoints of each reference view that lie on a visible face of the model, with their 3D points
+const kp = new V.KeypointDetector();
+for (const ref of man.reference) {
+  const r = kp.learn(pixels(await loadImg(DATA + ref.image)), W, H, ref.cMo.flat(), [C.fx, C.fy, C.cx, C.cy], '/box/box.cao');
+  if (!r.ok) console.warn(r.error);
+}
+
+// 4. Load all frames (JPEG) as images
+const pad = (i) => String(i).padStart(4, '0');
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  frames.push(await loadImg(`${DATA}frames/${pad(i)}.jpg`));
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// 5. The model-based tracker: moving edges + KLT corners
+const tracker = new V.MbtTracker();
+tracker.setTrackerType(true, true, false, false);          // edge, klt, depthNormal, depthDense
+tracker.loadConfigXml('/box/box.xml', '');
+tracker.setCamera(C.fx, C.fy, C.cx, C.cy);
+tracker.loadModel('/box/box.cao');
+kp.setCamera(C.fx, C.fy, C.cx, C.cy);
+status.textContent = 'Running…';
+
+// 6. Each frame: DETECTING -> (pose found) -> TRACKING -> (projection error too high) -> LOST -> DETECTING
+let i = 0, state = 'DETECTING';
+function loop() {
+  const rgba = pixels(frames[i]);
+  let info = '';
+  if (state === 'TRACKING') {
+    const ok = tracker.track(rgba, W, H);
+    const err = tracker.getProjectionError();
+    if (!ok || !(err < LOST_DEG)) state = 'LOST';
+    info = `error ${err.toFixed(1)}°`;
+  } else {
+    const d = kp.detect(rgba, W, H);                     // ORB + matching + RANSAC pose
+    state = 'DETECTING';
+    info = `${d.nbInliers}/${d.nbMatches} inliers, ${d.ms.toFixed(1)} ms`;
+    // accept the pose if the tracker, started from it, fits this image's edges
+    if (d.ok && d.nbInliers >= MIN_INLIERS && tracker.initFromPose(rgba, W, H, d.cMo) &&
+        tracker.track(rgba, W, H) && tracker.getProjectionError() < LOST_DEG) state = 'TRACKING';
+  }
+
+  if (state !== 'DETECTING') {                              // the model at the current pose (frame already drawn)
+    const { lines } = tracker.getModelForDisplay(W, H, false);
+    ctx.strokeStyle = state === 'LOST' ? '#ff5252' : '#00e676';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let k = 0; k < lines.length; k += 4) { ctx.moveTo(lines[k], lines[k + 1]); ctx.lineTo(lines[k + 2], lines[k + 3]); }
+    ctx.stroke();
+  }
+  ctx.fillStyle = { DETECTING: '#ffe082', TRACKING: '#b9f6ca', LOST: '#ff8a80' }[state];
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${frames.length}  ${state}  ${info}`, 12, 24);
+
+  // 7. Next frame; at the end start again with detection
+  i = (i + 1) % frames.length;
+  if (i === 0) state = 'DETECTING';
+  setTimeout(loop, 33);                                     // about 30 frames per second
+}
+loop();
+</script>
+</body>
+</html>

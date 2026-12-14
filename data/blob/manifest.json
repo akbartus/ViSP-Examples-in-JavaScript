@@ -1,0 +1,134 @@
+{
+  "frames": 240,
+  "fps": 30.0,
+  "video": "video.mp4",
+  "first_frame": "first_frame.jpg",
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 600.0,
+    "fy": 600.0,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion": null,
+    "dir": "frames",
+    "ext": "jpg",
+    "format": "8-bit sRGB JPEG, NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i"
+  },
+  "name": "Dot card (rendered)",
+  "card": {
+    "width_m": 0.13,
+    "height_m": 0.15,
+    "x_range_m": [
+      -0.065,
+      0.065
+    ],
+    "y_range_m": [
+      -0.07,
+      0.08
+    ]
+  },
+  "dots": [
+    {
+      "id": "A",
+      "obj": [
+        -0.04,
+        -0.05,
+        0.0
+      ],
+      "diameter_m": 0.02,
+      "seed": [
+        255.07,
+        147.84
+      ],
+      "auto": true
+    },
+    {
+      "id": "B",
+      "obj": [
+        0.04,
+        -0.05,
+        0.0
+      ],
+      "diameter_m": 0.02,
+      "seed": [
+        364.58,
+        147.0
+      ],
+      "auto": true
+    },
+    {
+      "id": "C",
+      "obj": [
+        0.04,
+        0.03,
+        0.0
+      ],
+      "diameter_m": 0.02,
+      "seed": [
+        375.55,
+        258.44
+      ],
+      "auto": true
+    },
+    {
+      "id": "D",
+      "obj": [
+        -0.04,
+        0.03,
+        0.0
+      ],
+      "diameter_m": 0.02,
+      "seed": [
+        264.96,
+        266.75
+      ],
+      "auto": true
+    },
+    {
+      "id": "E",
+      "obj": [
+        0.0,
+        0.058,
+        0.0
+      ],
+      "diameter_m": 0.01,
+      "seed": [
+        325.79,
+        303.61
+      ],
+      "auto": false
+    }
+  ],
+  "learn_dot": "A",
+  "seeds_note": "seed = centre of each dot in frame 0 (pixels); 'auto': found by searchDotsInArea from a blob learned on dot A (same size); E is half the size, so only a click adds it",
+  "init_cMo": [
+    [
+      0.941908126,
+      0.090382202,
+      -0.323481281,
+      -0.00131804
+    ],
+    [
+      -0.05830372,
+      0.992489879,
+      0.107538443,
+      -0.014473445
+    ],
+    [
+      0.330771459,
+      -0.082431171,
+      0.940103901,
+      0.411213449
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ]
+  ],
+  "gt_poses": "gt_poses.json",
+  "generator": "tools/asset_generators/blob_tt_gen.py",
+  "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
+}

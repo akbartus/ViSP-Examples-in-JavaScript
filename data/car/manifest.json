@@ -1,0 +1,100 @@
+{
+  "name": "Toy car RGB-D (rendered)",
+  "frames": 220,
+  "fps": 30.0,
+  "video": "video.mp4",
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 600.0,
+    "fy": 600.0,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion": null,
+    "dir": "color",
+    "ext": "jpg",
+    "format": "8-bit sRGB JPEG (colour), NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i"
+  },
+  "depth": {
+    "width": 320,
+    "height": 240,
+    "fx": 300.0,
+    "fy": 300.0,
+    "cx": 160.0,
+    "cy": 120.0,
+    "distortion": null,
+    "scale_to_m": 0.001,
+    "max_range_m": 1.2,
+    "dir": "depth",
+    "ext": "bin.zlib",
+    "format": "zlib stream (RFC 1950; browsers: DecompressionStream('deflate')) of raw uint16 little-endian, row-major, no header, width*height values; 0 = no data",
+    "note": "Same camera as the colour image at half resolution: depth pixel (j,i) is the Z of colour pixel (2j,2i), so the depth intrinsics are the colour ones divided by 2."
+  },
+  "depth_M_color": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "depth_M_color_note": "Identity: depth and colour come from the same (virtual) camera.",
+  "init_cMo": [
+    [
+      0.77986915,
+      0.625942287,
+      -0.000602513,
+      -0.005986487
+    ],
+    [
+      0.451792656,
+      -0.56355969,
+      -0.691580705,
+      0.022831837
+    ],
+    [
+      -0.43322916,
+      0.539070246,
+      -0.722298944,
+      0.316918084
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "init_cMo_note": "ground-truth pose of frame 0",
+  "gt_poses": "gt_poses.json",
+  "model": {
+    "dir": "model",
+    "cao": "car.cao",
+    "parts_dir": "car_parts",
+    "parts": [
+      "wheel.cao"
+    ],
+    "config_color": "car.xml",
+    "config_depth": "car_depth.xml"
+  },
+  "generator": "tools/asset_generators/car_rgbd_gen.py",
+  "licence": "GPL-3.0-or-later (part of this repository; own procedural content only)"
+}

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Visual servoing (4 points) - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #222; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<label>Mode <select id="mode"><option>IBVS</option><option>PBVS</option></select></label>
+<button id="restart">Restart</button>
+<br><canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Classic 4-point visual servoing with vpServo: a simulated free-flying camera moves until its image of
+// the 4 points matches the goal image (ViSP's tutorial-ibvs-4pts start and goal poses).
+// Serve the project folder over http (e.g. npx http-server) and open visual_servoing/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const px = 600, py = 600, u0 = 320, v0 = 240;   // pinhole camera used for drawing
+const toPx = (x, y) => [px * x + u0, py * y + v0];
+const COLORS = ['#ff7043', '#ffd54f', '#ba68c8', '#4fc3f7'];
+const ctx = document.getElementById('view').getContext('2d');
+const status = document.getElementById('status');
+
+// 1. Load ViSP compiled to WebAssembly
+const V = await createViSP();
+
+let servo = null, trails = [], iter = 0, timer = 0;
+function start() {
+  // 2. The servo task: default points (20 cm square), start pose and goal pose of ViSP's tutorial
+  if (servo) servo.delete();
+  clearTimeout(timer);
+  servo = new V.Servo();
+  servo.setMode(document.getElementById('mode').value);   // 'IBVS' or 'PBVS'
+  servo.setInteractionMatrixType('CURRENT');
+  servo.setLambda(1.0);
+  trails = [[], [], [], []];
+  iter = 0;
+  loop();
+}
+
+function loop() {
+  // 3. One control step: v = -lambda L+ e, then the simulated camera moves with v for 40 ms
+  const { errorNorm } = servo.step(0.04);
+  iter++;
+  const { current, desired } = servo.getImagePoints();        // normalized [x, y, x, y, ...]
+
+  // 4. Draw: goal points (green rings), point trajectories and current points
+  ctx.fillStyle = '#222';
+  ctx.fillRect(0, 0, 640, 480);
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const [du, dv] = toPx(desired[2 * i], desired[2 * i + 1]);
+    ctx.strokeStyle = '#00e676';
+    ctx.beginPath(); ctx.arc(du, dv, 9, 0, 2 * Math.PI); ctx.stroke();
+    trails[i].push(toPx(current[2 * i], current[2 * i + 1]));
+    ctx.strokeStyle = COLORS[i];
+    ctx.beginPath(); trails[i].forEach(([u, v], k) => (k ? ctx.lineTo(u, v) : ctx.moveTo(u, v))); ctx.stroke();
+    const [u, v] = trails[i][trails[i].length - 1];
+    ctx.fillStyle = '#00d8ff';
+    ctx.beginPath(); ctx.arc(u, v, 5, 0, 2 * Math.PI); ctx.fill();
+  }
+
+  // 5. Stop when the error is small enough
+  const done = errorNorm < 1e-3;
+  status.textContent = `${servo.getLastError() ? 'Error: ' + servo.getLastError() : ''}iteration ${iter}, error norm ${errorNorm.toExponential(2)}${done ? ', converged' : ''}`;
+  if (!done && iter < 1000) timer = setTimeout(loop, 20);
+}
+
+document.getElementById('restart').onclick = start;
+document.getElementById('mode').onchange = start;
+start();
+</script>
+</body>
+</html>

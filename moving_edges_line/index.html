@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Moving-edges line tracking - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's moving-edges line tracker (vpMeLine) in the browser: follow a straight edge through a video or your webcam.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .sep { width: 1px; align-self: stretch; background: var(--outline); margin: 0 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled) { opacity: .55; }
+        .toolbar output { font-family: var(--mono); font-size: 12.5px; min-width: 2.2em; display: inline-block; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #000; touch-action: manipulation; }
+        #view.picking { cursor: crosshair; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.dash { width: 20px; height: 0; border-radius: 0; border-top: 2px dashed #00e676; background: none !important; }
+        #err { color: var(--error); font-size: 13px; }
+        #prompt { font-size: 13.5px; margin-top: 6px; min-height: 1.3em; }
+    </style>
+</head>
+
+<body>
+    <h1>Moving-edges line tracking</h1>
+    <p class="lead">ViSP's moving-edges line tracker (<code>vpMeLine</code>) follows one straight edge from frame to
+        frame: the edge of a thick marker line on a sheet of paper, the edge of a ruler, or any straight edge in front
+        of your webcam.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works: the tracker keeps a line and a row of sample points along it, called <em>moving edges</em> (the
+        "Sample step" sets their spacing). In each new image every sample point looks a few pixels to each side,
+        along the normal of the line (the "Search range"), for the position where the image looks most like the
+        edge it saw in the previous frame: same direction, similar contrast. Points that find no edge strong enough
+        (the "Threshold") are dropped. Then a robust least-squares fit puts a new line through the points that were
+        found, ignoring the ones that disagree with the rest, the line is extended to its true ends, and the sample
+        points are spread along it again for the next frame.</p>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+        <label>Edge <select id="target"></select></label>
+    </div>
+
+    <div class="toolbar" id="initBar">
+        <button id="pick" class="tonal" disabled>Click to re-initialise</button>
+        <button id="camera" class="tonal" disabled>Use camera</button>
+        <span class="hint" id="camHint">Camera: point it at a dark line on paper, a table edge or a door frame, then
+            click two points on the edge.</span>
+    </div>
+
+    <div class="toolbar" id="meBar">
+        <span class="group">Moving edges</span>
+        <label title="How far (px) each sample point searches along the normal">Search range
+            <input type="range" id="range" min="2" max="40" step="1"> <output id="rangeOut"></output></label>
+        <label title="Minimum edge contrast (ViSP's normalized threshold)">Threshold
+            <input type="range" id="thresh" min="2" max="80" step="1"> <output id="threshOut"></output></label>
+        <label title="Distance (px) between sample points along the line">Sample step
+            <input type="range" id="sstep" min="2" max="30" step="1"> <output id="sstepOut"></output></label>
+        <span class="hint">A change re-initialises from the current line.</span>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="line" style="background:#00e676"></i>tracked line (between its ends)</span>
+                <span><i class="dash"></i>its extension</span>
+                <span><i style="background:#00e000"></i>site kept</span>
+                <span><i style="background:#ff9800"></i>rejected: low contrast</span>
+                <span><i style="background:#ffd400"></i>rejected: threshold</span>
+                <span><i style="background:#ff1744"></i>rejected: outlier (robust fit)</span>
+                <span><i style="background:#e040fb"></i>rejected: too near</span>
+                <span><i style="background:#ff40c0;border-radius:0"></i>clicked point</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Tracking</h3>
+                <dl class="readout">
+                    <dt>Source</dt><dd id="rSrc">–</dd>
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>Tracking time</dt><dd id="rMs">–</dd>
+                    <dt>Mean</dt><dd id="rMsAvg">–</dd>
+                    <dt>Sites kept / total</dt><dd id="rSites">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                </dl>
+                <div id="prompt"></div>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Line (ViSP convention)</h3>
+                <dl class="readout">
+                    <dt>ρ (px)</dt><dd id="rRho">–</dd>
+                    <dt>θ (deg)</dt><dd id="rTheta">–</dd>
+                    <dt>Ends (u, v)</dt><dd id="rEnds">–</dd>
+                    <dt>Off the true edge</dt><dd id="rTruth">–</dd>
+                </dl>
+                <p style="font-size:12.5px;color:var(--on-surface-variant);margin:6px 0 0">
+                    i·cos θ + j·sin θ = ρ, with i the row (v) and j the column (u) of a pixel. "Off the true edge":
+                    largest distance of the two ends from the edge the clip was rendered with (sample video only).</p>
+            </div>
+        </div>
+    </div>
+
+    <p>The search only works if the edge moves less than the search range between two frames, and the tracker
+        compares each point with the contrast it saw at the previous frame, so a dark-to-light edge is not confused
+        with the light-to-dark edge on the other side of the marker line, 9 mm away. Turn the threshold up and the
+        points on weak edges are dropped first; make the sample step smaller and you get more points (and a slower,
+        steadier fit).</p>
+
+    <p class="credits">Sample video: rendered by this repository's own script
+        (<code>tools/asset_generators/me_samples_gen.py</code>): procedural wood, paper, ruler and marker line, own
+        camera path; no third-party images or textures. GPL-3.0-or-later.</p>
+    <p class="credits">Tracker: ViSP's <code>vpMeLine</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their licences).</p>
+    <p class="credits">Method reference: P. Bouthemy, "A maximum likelihood framework for determining moving edges",
+        IEEE Transactions on Pattern Analysis and Machine Intelligence, 1989.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/me/';
+        const W = 640, H = 480;
+        const ME_COLORS = ['#00e000', '#ff9800', '#ffd400', '#ff1744', '#e040fb', '#9e9e9e', '#9e9e9e'];
+
+        // ---------- 1. load ViSP, the clip description and the clip ----------
+        const V = await createViSP();
+        status.textContent = 'Loading sample video…';
+        const meta = await (await fetch(DATA + 'line.json')).json();
+        const N = meta.frames, FPS = meta.fps;
+        for (const t of meta.targets) $('target').add(new Option(t.label, t.id));
+        $('range').value = meta.me.range; $('thresh').value = meta.me.threshold; $('sstep').value = meta.me.sampleStep;
+
+        const video = document.createElement('video');
+        video.muted = true; video.playsInline = true; video.preload = 'auto';
+        video.src = DATA + meta.video;
+        await new Promise((ok, fail) => {
+            video.addEventListener('loadeddata', ok, { once: true });
+            video.addEventListener('error', () => fail(new Error('cannot load ' + video.src)), { once: true });
+        });
+        // frame-exact access: seek to the middle of frame i
+        async function seek(i) {
+            const t = (i + 0.5) / FPS;
+            if (Math.abs(video.currentTime - t) < 1e-4 && video.readyState >= 2) return;
+            const done = new Promise((ok) => video.addEventListener('seeked', ok, { once: true }));
+            video.currentTime = t;
+            await done;
+        }
+
+        // the current image: drawn on a scratch canvas, RGBA read back for the tracker (it converts to grey itself)
+        const scratchCanvas = document.createElement('canvas');
+        scratchCanvas.width = W; scratchCanvas.height = H;
+        const scratch = scratchCanvas.getContext('2d', { willReadFrequently: true });
+        function grab(src, sw, sh) {          // cover-fit any source into 640x480
+            const s = Math.max(W / sw, H / sh);
+            scratch.drawImage(src, (W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s);
+            return scratch.getImageData(0, 0, W, H).data;
+        }
+
+        // ---------- 2. tracker ----------
+        let tracker = null, tracking = false, lost = false;
+        let rgba = null;                    // pixels of the current frame
+        const me = () => [+$('range').value, +$('thresh').value, +$('sstep').value, meta.me.maskSize];
+        function initLine(u1, v1, u2, v2) {
+            if (tracker) tracker.delete();
+            tracker = new V.MeLine();
+            tracker.setMe(...me());
+            // init only places the sample points; one track() on the same image fits the line (getLine() is
+            // empty before that)
+            tracking = tracker.init(rgba, W, H, u1, v1, u2, v2) && tracker.track(rgba, W, H);
+            lost = !tracking;
+            $('err').textContent = tracking ? '' : 'Initialisation failed: ' + tracker.getLastError();
+            msList = [];
+            return tracking;
+        }
+        const targetPoints = () => meta.targets.find((t) => t.id === $('target').value).points;
+
+        // ---------- 3. state ----------
+        let source = 'video';               // or 'camera'
+        let frame = 0, playing = false, timer = 0, lastTick = 0, busy = false;
+        let msList = [], lastMs = NaN;
+        let picking = null;                 // clicked points while re-initialising
+        let stream = null;
+        const cam = document.createElement('video');
+        cam.muted = true; cam.playsInline = true;
+
+        async function restart() {
+            if (source !== 'video') return;
+            frame = 0;
+            await seek(0);
+            rgba = grab(video, video.videoWidth, video.videoHeight);
+            initLine(...targetPoints());
+            lastMs = NaN;
+            render();
+        }
+
+        function trackCurrent() {
+            if (!tracking) return;
+            const t0 = performance.now();
+            const ok = tracker.track(rgba, W, H);
+            lastMs = performance.now() - t0;
+            msList.push(lastMs);
+            if (msList.length > 120) msList.shift();
+            lost = !ok || tracker.getNbPoints() < 3;
+            if (!ok) $('err').textContent = tracker.getLastError();
+        }
+
+        async function step() {
+            if (busy) return;
+            busy = true;
+            try {
+                if (source === 'camera') {
+                    if (cam.readyState >= 2) rgba = grab(cam, cam.videoWidth, cam.videoHeight);
+                    if (rgba && !picking) trackCurrent();
+                } else {
+                    let next = frame + 1;
+                    if (next >= N) {
+                        if (!$('loop').checked) { pause(); return; }
+                        await restart();     // the end of the clip is far from its start: start again from the known points
+                        return;
+                    }
+                    await seek(next);
+                    frame = next;
+                    rgba = grab(video, video.videoWidth, video.videoHeight);
+                    trackCurrent();
+                    if (frame === N - 1 && !$('loop').checked) pause();
+                }
+                render();
+            } finally { busy = false; }
+        }
+
+        // ---------- 4. drawing ----------
+        const ctx = $('view').getContext('2d');
+        function render() {
+            ctx.drawImage(scratchCanvas, 0, 0);
+            let L = null, kept = 0, total = 0;
+            if (tracking) {
+                L = tracker.getLine();
+                // the whole line, dashed, then the tracked part between its ends
+                const a = Math.cos(L.theta), b = Math.sin(L.theta);     // v*a + u*b = rho
+                const pts = [];
+                if (Math.abs(a) > 1e-6) for (const u of [0, W]) { const v = (L.rho - u * b) / a; if (v >= 0 && v <= H) pts.push([u, v]); }
+                if (Math.abs(b) > 1e-6) for (const v of [0, H]) { const u = (L.rho - v * a) / b; if (u >= 0 && u <= W) pts.push([u, v]); }
+                const color = lost ? '#ff5252' : '#00e676';
+                ctx.save();
+                ctx.strokeStyle = color; ctx.lineCap = 'round';
+                if (pts.length >= 2) {
+                    ctx.lineWidth = 1.2; ctx.setLineDash([6, 6]); ctx.globalAlpha = 0.8;
+                    ctx.beginPath(); ctx.moveTo(...pts[0]); ctx.lineTo(...pts[1]); ctx.stroke();
+                }
+                ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 2.5;
+                ctx.beginPath(); ctx.moveTo(L.u1, L.v1); ctx.lineTo(L.u2, L.v2); ctx.stroke();
+                ctx.restore();
+                const S = tracker.getSites();
+                for (let k = 0; k < S.length; k += 3) {
+                    total++; if (S[k + 2] === 0) kept++;
+                    ctx.fillStyle = ME_COLORS[Math.min(S[k + 2], 6)];
+                    ctx.fillRect(S[k] - 1.5, S[k + 1] - 1.5, 3, 3);
+                }
+            }
+            if (picking) {
+                ctx.fillStyle = '#ff40c0';
+                for (const [u, v] of picking) ctx.fillRect(u - 3, v - 3, 6, 6);
+            }
+            // overlay text
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            ctx.fillRect(8, 8, 300, 26);
+            ctx.fillStyle = lost ? '#ff8a80' : '#b9f6ca';
+            const what = source === 'video' ? `frame ${frame + 1}/${N}` : 'camera';
+            ctx.fillText(picking ? `${what}   click ${2 - picking.length} more point(s)` :
+                `${what}   ${tracking ? `${kept}/${total} sites` : 'not initialised'}   ${isNaN(lastMs) ? '' : lastMs.toFixed(2) + ' ms'}`, 16, 26);
+            ctx.restore();
+
+            // readouts
+            $('rSrc').textContent = source === 'video' ? 'sample video' : 'camera';
+            $('rFrame').textContent = source === 'video' ? `${frame + 1} / ${N}` : 'live';
+            $('rMs').textContent = isNaN(lastMs) ? '–' : `${lastMs.toFixed(2)} ms`;
+            $('rMsAvg').textContent = msList.length ? `${(msList.reduce((a, b) => a + b, 0) / msList.length).toFixed(2)} ms` : '–';
+            $('rSites').textContent = tracking ? `${kept} / ${total}` : '–';
+            $('rState').textContent = picking ? 'picking points' : !tracking ? 'not initialised' : lost ? 'lost' : 'tracking OK';
+            $('rState').className = 'state ' + (picking || !tracking ? '' : lost ? 'lost' : 'ok');
+            $('rRho').textContent = L ? L.rho.toFixed(2) : '–';
+            $('rTheta').textContent = L ? (L.theta * 180 / Math.PI).toFixed(2) : '–';
+            $('rEnds').textContent = L ? `(${L.u1.toFixed(0)}, ${L.v1.toFixed(0)}) – (${L.u2.toFixed(0)}, ${L.v2.toFixed(0)})` : '–';
+            if (L && source === 'video') {
+                const [rho, th] = meta.truth[$('target').value][frame];
+                const d = (u, v) => Math.abs(v * Math.cos(th) + u * Math.sin(th) - rho);
+                $('rTruth').textContent = `${Math.max(d(L.u1, L.v1), d(L.u2, L.v2)).toFixed(2)} px`;
+            } else $('rTruth').textContent = '–';
+            $('prompt').textContent = picking ? `Click ${2 - picking.length} more point${picking.length === 1 ? '' : 's'} on a straight edge (Esc cancels).`
+                : source === 'camera' && !tracking ? 'Click two points on a straight edge in the live image.'
+                : lost ? 'Lost: use "Click to re-initialise".' : '';
+        }
+
+        // ---------- 5. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (source === 'video' && frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            const fps = source === 'camera' ? 0 : +$('fps').value;
+            if (!busy && (!fps || now - lastTick >= 1000 / fps - 2)) { lastTick = now; step(); }
+            timer = requestAnimationFrame(tick);
+        }
+
+        function startPicking() {
+            picking = [];
+            $('view').classList.add('picking');
+            if (source === 'video') pause();    // camera: keep the live image moving while you click
+            render();
+        }
+        function stopPicking() {
+            picking = null;
+            $('view').classList.remove('picking');
+        }
+        $('view').addEventListener('click', (e) => {
+            if (!picking) { if (source === 'camera' && rgba) startPicking(); else return; }
+            const r = $('view').getBoundingClientRect();
+            picking.push([(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]);
+            if (picking.length === 2) {
+                const [[u1, v1], [u2, v2]] = picking;
+                stopPicking();
+                if (Math.hypot(u2 - u1, v2 - v1) < 10) $('err').textContent = 'The two points are too close; click again.';
+                else initLine(u1, v1, u2, v2);
+            }
+            render();
+        });
+        addEventListener('keydown', (e) => { if (e.key === 'Escape' && picking) { stopPicking(); render(); } });
+
+        // slider change: same line, new moving-edge settings (setMe must come before init)
+        function reinitFromCurrent() {
+            for (const id of ['range', 'thresh', 'sstep']) $(id + 'Out').value = $(id).value;
+            if (!tracking || !rgba) return;
+            const L = tracker.getLine();
+            initLine(L.u1, L.v1, L.u2, L.v2);
+            render();
+        }
+        for (const id of ['range', 'thresh', 'sstep']) $(id).addEventListener('input', reinitFromCurrent);
+
+        async function startCamera() {
+            $('err').textContent = '';
+            if (!navigator.mediaDevices?.getUserMedia) {
+                $('err').textContent = 'This browser gives no camera access here: open the page from https:// or http://localhost.';
+                return;
+            }
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'environment' }, audio: false });
+            } catch (e) {
+                $('err').textContent = e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow the camera for this site (address bar) and try again.'
+                    : e.name === 'NotFoundError' ? 'No camera found.' : e.name === 'NotReadableError' ? 'The camera is busy in another app.'
+                    : 'Cannot start the camera: ' + e.message;
+                stream = null;
+                return;
+            }
+            pause();
+            cam.srcObject = stream;
+            await cam.play();
+            source = 'camera';
+            tracking = false; lost = false; msList = []; lastMs = NaN;
+            if (tracker) { tracker.delete(); tracker = null; }
+            $('camera').textContent = 'Stop camera';
+            for (const b of ['step', 'restart', 'loop', 'fps', 'target']) $(b).disabled = true;
+            startPicking();
+            play();
+        }
+        async function stopCamera() {
+            pause();
+            stopPicking();
+            if (stream) stream.getTracks().forEach((t) => t.stop());
+            stream = null; cam.srcObject = null;
+            source = 'video';
+            $('camera').textContent = 'Use camera';
+            for (const b of ['step', 'restart', 'loop', 'fps', 'target']) $(b).disabled = false;
+            await restart();
+            play();
+        }
+
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => { stopPicking(); restart(); };
+        $('target').onchange = () => { stopPicking(); restart(); };
+        $('pick').onclick = () => (picking ? (stopPicking(), render()) : startPicking());
+        $('camera').onclick = () => (source === 'camera' ? stopCamera() : startCamera());
+
+        for (const id of ['range', 'thresh', 'sstep']) $(id + 'Out').value = $(id).value;
+        await restart();
+        for (const b of ['play', 'step', 'restart', 'pick', 'camera']) $(b).disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) await step(); }
+        else play();
+        window.__meLine = { get frame() { return frame; }, get lost() { return lost; }, get truthErr() { return $('rTruth').textContent; } };
+    </script>
+</body>
+
+</html>

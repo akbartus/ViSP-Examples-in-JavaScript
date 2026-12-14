@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visual servoing (4 points) - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's vpServo in the browser: the classic 4-point visual servoing simulation, image-based (IBVS) or position-based (PBVS), with trajectories in the image and in 3D.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; min-width: 64px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar output { font-family: var(--mono); font-size: 13px; min-width: 36px; color: var(--on-surface); }
+        .toolbar input[type=range] { width: 120px; }
+        .toolbar label:has(:disabled) { opacity: .55; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #1b1d1f; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 460px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card, .charts .card { margin: 0; padding: 12px 16px; }
+        .side h3, .charts h3 { font-size: 14px; margin: 0 0 6px; }
+        #scene { width: 100%; display: block; box-shadow: none; border-radius: 8px; cursor: grab; touch-action: none; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        .state.run { color: var(--primary); } .state.run::before { background: var(--primary); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; color: var(--on-surface-variant); }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.ring { background: none !important; border: 2px solid; width: 11px; height: 11px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.dash { width: 20px; height: 0; border-radius: 0; border-top: 2px dashed; background: none !important; }
+        .charts { display: flex; flex-wrap: wrap; gap: 16px; margin: 0 0 16px; }
+        .charts .card { flex: 1 1 420px; }
+        .charts canvas { width: 100%; display: block; box-shadow: none; border-radius: 8px; }
+        [hidden] { display: none !important; }
+        body.live .sim { display: none !important; }
+        body:not(.live) .live-only { display: none !important; }
+        #camMsg.warn { color: var(--error); }
+        body.thumb > *:not(.layout) { display: none !important; }
+        body.thumb { margin: 0; padding: 0; }
+        body.thumb .side { display: none; }
+        body.thumb #view { position: fixed; left: 0; top: 0; z-index: 9; box-shadow: none; border-radius: 0; }
+    </style>
+</head>
+
+<body>
+    <h1>Visual servoing (4 points)</h1>
+    <p class="lead">The classic ViSP simulation: a free-flying camera sees four points and moves itself until its image
+        matches a goal image. Choose image-based or position-based control, the interaction matrix and the gain, and
+        compare the paths in the image and in 3D.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>What is visual servoing? The camera (on a robot) moves itself so that what it sees becomes what it should see:
+        the error between the current and the desired image features is turned into a camera velocity, at every step,
+        until the error is zero. <em>Image-based</em> servoing (IBVS) controls the point positions directly in the image,
+        so the points tend to move in straight lines on screen while the camera may take a detour in space (with a large
+        rotation around the optical axis it even backs away). <em>Position-based</em> servoing (PBVS) first computes the
+        camera's 3D pose and controls that, so the camera moves in a nearly straight line while the points may wander in
+        the image, or even leave it. Run both from the same start pose and compare: the previous run stays on screen in
+        grey.</p>
+
+    <div class="toolbar">
+        <span class="group">Camera</span>
+        <button id="camOn" class="filled">Use camera</button>
+        <button id="camOff" class="outlined" hidden>Stop camera</button>
+        <label>Field of view <input type="range" id="fov" min="35" max="100" step="1" value="60"><output id="fovOut"></output></label>
+        <label>Goal distance <input type="range" id="goal" min="0.25" max="0.6" step="0.01" value="0.35"><output id="goalOut"></output></label>
+        <a href="../data/pose/printable_target.pdf" target="_blank" rel="noopener">Printable target (PDF)</a>
+        <span class="hint" id="camMsg">Camera mode: you are the robot. Print the 4-dot target at 100 % first.</span>
+    </div>
+    <div class="toolbar sim">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="reset" class="outlined" disabled>Reset</button>
+        <button id="newStart" class="outlined" disabled>New start pose</button>
+        <label>Start <select id="start">
+            <option value="tutorial" selected>ViSP tutorial pose</option>
+            <option value="roll">Rotated 150° around the optical axis</option>
+            <option value="side">Far to the side, tilted</option>
+            <option value="random">Random</option>
+        </select></label>
+        <label>Speed <select id="speed">
+            <option value="1">1 iteration / frame</option>
+            <option value="2" selected>2 iterations / frame</option>
+            <option value="5">5 iterations / frame</option>
+            <option value="20">20 iterations / frame</option>
+        </select></label>
+    </div>
+    <div class="toolbar">
+        <span class="group">Control</span>
+        <label>Mode <select id="mode">
+            <option value="IBVS" selected>IBVS (image-based)</option>
+            <option value="PBVS">PBVS (position-based)</option>
+        </select></label>
+        <label>Interaction matrix <select id="L">
+            <option value="CURRENT" selected>CURRENT</option>
+            <option value="DESIRED">DESIRED</option>
+            <option value="MEAN">MEAN</option>
+        </select></label>
+        <label>Gain <select id="gainType">
+            <option value="const" selected>constant</option>
+            <option value="adaptive">adaptive (4 → 0.4, slope 30)</option>
+        </select></label>
+        <label>λ <input type="range" id="lambda" min="0.1" max="2" step="0.05" value="0.8"><output id="lambdaOut"></output></label>
+        <label class="sim"><input type="checkbox" id="ghost" checked> Show previous run</label>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i style="background:#00d8ff"></i>current points</span>
+                <span><i class="ring" style="border-color:#00e676"></i>desired points</span>
+                <span><i class="line" style="background:linear-gradient(90deg,#ff7043,#ffd54f,#ba68c8,#4fc3f7)"></i>point trajectories</span>
+                <span class="sim"><i class="dash" style="border-color:#9aa0a6"></i>previous run</span>
+                <span class="live-only"><i class="line" style="background:#ffffff"></i>what to do: the velocity ViSP commands</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Servoing</h3>
+                <dl class="readout">
+                    <dt>Iteration</dt><dd id="rIter">–</dd>
+                    <dt>Error norm ‖e‖</dt><dd id="rErr">–</dd>
+                    <dt>Gain λ</dt><dd id="rGain">–</dd>
+                    <dt>Distance to goal</dt><dd id="rGoal">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                </dl>
+            </div>
+            <div class="card">
+                <h3>External view (drag to turn, wheel to zoom)</h3>
+                <canvas id="scene" width="640" height="480"></canvas>
+                <div class="legend" style="margin-top:6px">
+                    <span><i class="line" style="background:#4285f4"></i>camera</span>
+                    <span><i class="dash" style="border-color:#00c853"></i>goal</span>
+                    <span><i class="line" style="background:#ff9800"></i>camera path</span>
+                    <span class="sim"><i class="dash" style="border-color:#9aa0a6"></i>previous run</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="charts">
+        <div class="card">
+            <h3>Error norm ‖e‖ (log scale)</h3>
+            <canvas id="chartErr" width="800" height="260"></canvas>
+            <div class="legend"><span><i class="line" style="background:#ff9800"></i>this run</span><span><i class="dash" style="border-color:#9aa0a6"></i>previous run</span><span>dashed line: 10⁻³, converged below</span></div>
+        </div>
+        <div class="card">
+            <h3>Camera velocity</h3>
+            <canvas id="chartVel" width="800" height="260"></canvas>
+            <div class="legend" id="velLegend"></div>
+        </div>
+    </div>
+
+    <p>The simulation follows ViSP's <code>tutorial-ibvs-4pts</code>: a 20 cm square, a goal 75 cm in front of it, an
+        ideal camera that obeys the velocity exactly, 40 ms per iteration. IBVS uses one point feature (x, y) per point
+        and their interaction matrix, computed from the current points and depths (CURRENT), the goal ones (DESIRED) or
+        their mean (MEAN). PBVS uses the translation and the θu rotation from the current to the goal camera. The
+        velocity is v = −λ L⁺ e; the adaptive gain is large near the goal (fast end) and small far from it (gentle start).
+        Velocities are in the camera frame: linear in m/s, angular in rad/s.</p>
+    <p>Camera mode: you are the robot. The page tracks the printed target's four dots (ViSP's blob tracker
+        <code>vpDot2</code>), computes the camera pose from them (<code>vpPose</code>) and asks <code>vpServo</code> which
+        velocity it would send to a robot; follow the on-screen instructions, moving the camera (or the paper the opposite
+        way), until the error is close to zero and the dots sit in their green rings. The focal length comes from the
+        field-of-view setting (about 60° for most laptop webcams). Video stays in your browser; nothing is uploaded.</p>
+
+    <p class="credits">Visual servoing: ViSP's <code>vpServo</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their licences).
+        The scene is synthetic, no sample data.</p>
+    <p class="credits">Method references: F. Chaumette, S. Hutchinson, "Visual servo control, Part I: Basic
+        approaches", IEEE Robotics &amp; Automation Magazine, 2006. E. Marchand, F. Spindler, F. Chaumette, "ViSP for
+        visual servoing: a generic software platform with a wide class of robot control skills", IEEE Robotics &amp;
+        Automation Magazine, 2005.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters, vpMeterPixelConversion } from '../visp/camera.js';
+        import { startCamera, stopCamera, frameSize, grabGray, intrinsicsFromFov, DotTarget } from '../pose_from_points/dot_target.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        let W = 640, H = 480;
+        const DT = 0.04, EPS = 1e-3, MAX_ITER = 3000, LIVE_EPS = 0.01, LIVE_KEEP = 300;
+        const SIM_CAM = new vpCameraParameters(600, 600, 320, 240);
+        let cam = SIM_CAM, live = false;
+        const params = new URLSearchParams(location.search);
+        if (params.has('thumb')) document.body.classList.add('thumb');
+
+        // ---------- 1. ViSP ----------
+        const V = await createViSP();
+        // the 4 points: ViSP tutorial square, 20 cm side, in the z = 0 plane of the object frame
+        const SIM_PTS = [[-0.1, -0.1, 0], [0.1, -0.1, 0], [0.1, 0.1, 0], [-0.1, 0.1, 0]];
+        const TARGET = await (await fetch('../data/pose/target.json')).json();   // the printable 4-dot target
+        let PTS = SIM_PTS, PLATE = 0.13;
+        const PT_COLORS = ['#ff7043', '#ffd54f', '#ba68c8', '#4fc3f7'];
+        const VEL = [['vx', '#ea4335'], ['vy', '#34a853'], ['vz', '#4285f4'], ['ωx', '#f6a5a0'], ['ωy', '#9ed8a8'], ['ωz', '#a8c7fa']];
+        $('velLegend').innerHTML = VEL.map(([n, c], i) => `<span><i class="${i < 3 ? 'line' : 'dash'}" style="background:${c};border-color:${c}"></i>${n}${i < 3 ? ' (m/s)' : ' (rad/s)'}</span>`).join('');
+
+        const deg = vpMath.rad;
+        const STARTS = {
+            tutorial: new vpHomogeneousMatrix([0.15, -0.1, 1], [deg(10), deg(-10), deg(50)]),
+            roll: new vpHomogeneousMatrix([0, 0, 0.75], [0, 0, deg(150)]),
+            side: new vpHomogeneousMatrix([-0.1, 0.05, 0.9], [deg(-30), deg(28), deg(-20)]),
+        };
+        let start = STARTS.tutorial;
+
+        // ---------- 2. state ----------
+        let servo = null, iter = 0, state = 'ready', playing = false, timer = 0;
+        let imgTraj, camTraj, errHist, velHist, ghost = null, lastV = null;
+
+        const project = (cMo, P) => {
+            const c = cMo.applyToPoint(P);
+            return c[2] > 1e-3 ? vpMeterPixelConversion.convertPoint(cam, c[0] / c[2], c[1] / c[2]) : null;
+        };
+        const toPx = (xy) => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push(vpMeterPixelConversion.convertPoint(cam, xy[i], xy[i + 1])); return r; };
+        const camCenter = (cMo) => Array.from(cMo.inverse().getTranslationVector());
+        const pose = () => vpHomogeneousMatrix.fromArray(servo.getPose());
+
+        function reset(keepGhost = true) {
+            if (keepGhost && servo && iter > 0) ghost = { imgTraj, camTraj, errHist, label: runLabel() };
+            if (servo) servo.delete();
+            servo = new V.Servo();
+            const ok = servo.setMode($('mode').value) && servo.setInteractionMatrixType($('L').value);
+            if (!ok) console.error(servo.getLastError());
+            if ($('gainType').value === 'const') servo.setLambda(+$('lambda').value);
+            else servo.setAdaptiveLambda(4, 0.4, 30);
+            iter = 0; state = 'ready'; lastV = null;
+            if (live) {                           // camera mode: the pose comes from the camera, the goal from the slider
+                servo.setPoints(PTS.flat());
+                servo.setDesiredPose([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, +$('goal').value, 0, 0, 0, 1]);
+                ghost = null; imgTraj = PTS.map(() => []); camTraj = []; errHist = []; velHist = [];
+                return;
+            }
+            servo.setPose(Array.from(start.data));
+            imgTraj = PTS.map((P) => [project(start, P)]);
+            camTraj = [camCenter(start)];
+            errHist = []; velHist = [];
+            render();
+        }
+        const runLabel = () => `${$('mode').value}${$('mode').value === 'IBVS' ? ' ' + $('L').value : ''}`;
+
+        function step() {
+            if (state === 'converged' || state === 'failed' || state === 'stopped') return false;
+            const r = servo.step(DT);
+            if (!r) { state = 'failed'; console.warn(servo.getLastError()); return false; }
+            iter++;
+            lastV = Array.from(r.v);
+            errHist.push(r.errorNorm);
+            velHist.push(lastV);
+            const cMo = pose();
+            camTraj.push(camCenter(cMo));
+            PTS.forEach((P, i) => imgTraj[i].push(project(cMo, P)));
+            const depths = PTS.map((P) => cMo.applyToPoint(P)[2]);
+            if (!Number.isFinite(r.errorNorm) || Math.min(...depths) < 0.02 || r.errorNorm > 100) state = 'failed';
+            else if (servo.getErrorNorm() < EPS) state = 'converged';
+            else if (iter >= MAX_ITER) state = 'stopped';
+            else state = 'running';
+            return state === 'running';
+        }
+
+        // ---------- 3. drawing ----------
+        const ctx = $('view').getContext('2d');
+        const sctx = $('scene').getContext('2d');
+        const ectx = $('chartErr').getContext('2d');
+        const vctx = $('chartVel').getContext('2d');
+        const css = () => getComputedStyle(document.documentElement);
+
+        function path(c, pts, close = false) {
+            c.beginPath();
+            let pen = false;
+            for (const p of pts) { if (!p) { pen = false; continue; } pen ? c.lineTo(p.u, p.v) : c.moveTo(p.u, p.v); pen = true; }
+            if (close) c.closePath();
+        }
+        function render() {
+            ctx.fillStyle = '#1b1d1f';
+            ctx.fillRect(0, 0, W, H);
+            const cMo = pose();
+            // the target plate as the camera sees it
+            if (live) ctx.drawImage(grab.canvas, 0, 0);
+            const plate = [[-PLATE, -PLATE, 0], [PLATE, -PLATE, 0], [PLATE, PLATE, 0], [-PLATE, PLATE, 0]].map((P) => project(cMo, P));
+            if (!live && plate.every(Boolean)) { ctx.fillStyle = '#3c4043'; path(ctx, plate, true); ctx.fill(); }
+            const pts = PTS.map((P) => project(cMo, P)), des = toPx(servo.getImagePoints().desired);
+            // previous run
+            if (ghost && $('ghost').checked) {
+                ctx.strokeStyle = 'rgba(154,160,166,.8)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+                for (const t of ghost.imgTraj) { path(ctx, t); ctx.stroke(); }
+                ctx.setLineDash([]);
+            }
+            // desired points
+            ctx.strokeStyle = '#00e676'; ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]); path(ctx, des, true); ctx.stroke(); ctx.setLineDash([]);
+            for (const p of des) { ctx.beginPath(); ctx.arc(p.u, p.v, 9, 0, 2 * Math.PI); ctx.stroke(); }
+            // trajectories + current points
+            imgTraj.forEach((t, i) => { ctx.strokeStyle = PT_COLORS[i]; ctx.lineWidth = 2; path(ctx, t); ctx.stroke(); });
+            ctx.strokeStyle = 'rgba(0,216,255,.7)'; ctx.lineWidth = 1.5; path(ctx, pts, true); ctx.stroke();
+            ctx.font = '500 12px Roboto, system-ui, sans-serif';
+            pts.forEach((p, i) => {
+                ctx.fillStyle = '#00d8ff'; ctx.beginPath(); ctx.arc(p.u, p.v, 5, 0, 2 * Math.PI); ctx.fill();
+                ctx.fillStyle = PT_COLORS[i]; ctx.fillText(String(i + 1), p.u + 8, p.v - 8);
+            });
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            const e = servo.getErrorNorm();
+            const label = live ? `${runLabel()}   live   ‖e‖ ${e.toExponential(2)}` : `${runLabel()}   iteration ${iter}   ‖e‖ ${e.toExponential(2)}`;
+            ctx.fillStyle = 'rgba(0,0,0,.6)';
+            ctx.fillRect(8, 8, ctx.measureText(label).width + 16, 26);
+            ctx.fillStyle = state === 'failed' ? '#ff8a80' : '#b9f6ca';
+            ctx.fillText(label, 16, 26);
+            ctx.restore();
+            if (live && lastV) drawInstructions(lastV, e);
+            drawScene(cMo);
+            drawCharts();
+            readouts(cMo, e);
+        }
+
+        // external view: a viewer camera orbiting the scene (plain perspective projection)
+        const viewer = { az: vpMath.rad(-125), el: vpMath.rad(30), zoom: 1 };
+        const sub = (a, b) => a.map((v, i) => v - b[i]);
+        const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+        function lookAt(eye, target) {
+            const z = norm(sub(target, eye));
+            let x = cross([0, 1, 0], z);
+            if (Math.hypot(...x) < 1e-6) x = cross([0, 0, 1], z);
+            x = norm(x);
+            const y = cross(z, x), R = [x, y, z], M = new vpHomogeneousMatrix();
+            for (let i = 0; i < 3; i++) {
+                for (let j = 0; j < 3; j++) M.set(i, j, R[i][j]);
+                M.set(i, 3, -(R[i][0] * eye[0] + R[i][1] * eye[1] + R[i][2] * eye[2]));
+            }
+            return M;
+        }
+        function drawScene(cMo) {
+            const cw = sctx.canvas.width, ch = sctx.canvas.height, s = css();
+            sctx.fillStyle = s.getPropertyValue('--surface-container');
+            sctx.fillRect(0, 0, cw, ch);
+            const c0 = camTraj[0] || camCenter(cMo), center = [c0[0] / 2, c0[1] / 2, c0[2] / 2];
+            const D = (Math.hypot(...c0) + 0.3) * 1.05 / viewer.zoom;
+            const eye = [D * Math.sin(viewer.az) * Math.cos(viewer.el), -D * Math.sin(viewer.el), -D * Math.cos(viewer.az) * Math.cos(viewer.el)].map((v, i) => v + center[i]);
+            const vMo = lookAt(eye, center), f = 0.9 * cw;
+            const P2 = (P) => { const c = vMo.applyToPoint(P); return c[2] > 0.01 ? { u: cw / 2 + f * c[0] / c[2], v: ch / 2 + f * c[1] / c[2] } : null; };
+            const stroke = (pts, color, w = 2, dash = [], close = false) => {
+                sctx.strokeStyle = color; sctx.lineWidth = w; sctx.setLineDash(dash); path(sctx, pts.map(P2), close); sctx.stroke(); sctx.setLineDash([]);
+            };
+            const plate = [[-PLATE, -PLATE, 0], [PLATE, -PLATE, 0], [PLATE, PLATE, 0], [-PLATE, PLATE, 0]].map(P2);
+            if (plate.every(Boolean)) { sctx.fillStyle = 'rgba(128,134,139,.3)'; path(sctx, plate, true); sctx.fill(); }
+            stroke([[0, 0, 0], [0.1, 0, 0]], '#ea4335'); stroke([[0, 0, 0], [0, 0.1, 0]], '#34a853'); stroke([[0, 0, 0], [0, 0, 0.1]], '#4285f4');
+            sctx.fillStyle = s.getPropertyValue('--on-surface');
+            PTS.forEach((P, i) => { const p = P2(P); if (p) { sctx.fillStyle = PT_COLORS[i]; sctx.beginPath(); sctx.arc(p.u, p.v, 4, 0, 2 * Math.PI); sctx.fill(); } });
+            const frustum = (M, color, w, dash) => {
+                const oMc = M.inverse(), C = camCenter(M), z = 0.12;
+                const k = [[0, 0], [W, 0], [W, H], [0, H]].map(([u, v]) => Array.from(oMc.applyToPoint([(u - cam.get_u0()) / cam.get_px() * z, (v - cam.get_v0()) / cam.get_py() * z, z])));
+                k.forEach((K, i) => stroke([C, K], color, w, dash));
+                stroke(k, color, w, dash, true);
+                const up = Array.from(oMc.applyToPoint([0, -1.4 * cam.get_v0() / cam.get_py() * z, z]));
+                stroke([k[0], up, k[1]], color, w, dash);
+            };
+            if (ghost && $('ghost').checked) stroke(ghost.camTraj, 'rgba(154,160,166,.9)', 2, [5, 4]);
+            frustum(vpHomogeneousMatrix.fromArray(servo.getDesiredPose()), '#00c853', 2, [6, 4]);
+            if (!live) frustum(start, 'rgba(154,160,166,.9)', 1, []);
+            stroke(camTraj, '#ff9800', 2.5);
+            frustum(cMo, '#4285f4', 2.5, []);
+        }
+
+        function chartFrame(c, yLabelFn, y0, y1, xMax) {
+            const cw = c.canvas.width, ch = c.canvas.height, s = css(), m = { l: 64, r: 12, t: 10, b: 28 };
+            c.fillStyle = s.getPropertyValue('--surface-container'); c.fillRect(0, 0, cw, ch);
+            c.font = '20px Roboto, system-ui, sans-serif'; c.fillStyle = s.getPropertyValue('--on-surface-variant');
+            c.strokeStyle = s.getPropertyValue('--outline'); c.lineWidth = 1;
+            const X = (i) => m.l + (cw - m.l - m.r) * i / xMax, Y = (v) => m.t + (ch - m.t - m.b) * (1 - (v - y0) / (y1 - y0));
+            for (const [v, txt] of yLabelFn()) { c.beginPath(); c.moveTo(m.l, Y(v)); c.lineTo(cw - m.r, Y(v)); c.stroke(); c.fillText(txt, 4, Y(v) + 7); }
+            const xs = niceStep(xMax / 5);
+            for (let i = 0; i <= xMax; i += xs) c.fillText(String(i), Math.min(X(i) - 8, cw - 12 * String(i).length), ch - 4);
+            return { X, Y };
+        }
+        const niceStep = (x) => { const p = 10 ** Math.floor(Math.log10(x)), n = x / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; };
+        function drawCharts() {
+            const xMax = Math.max(50, errHist.length, ghost && $('ghost').checked ? ghost.errHist.length : 0);
+            // error norm, log10 scale
+            const all = errHist.concat(ghost && $('ghost').checked ? ghost.errHist : []).filter((v) => v > 0);
+            const lo = Math.floor(Math.log10(Math.min(1e-4, ...all))), hi = Math.ceil(Math.log10(Math.max(1, ...all)));
+            const ticks = () => { const t = []; for (let k = lo; k <= hi; k++) t.push([k, `1e${k}`]); return t; };
+            let { X, Y } = chartFrame(ectx, ticks, lo, hi, xMax);
+            const line = (c, ys, color, map, dash = []) => {
+                c.strokeStyle = color; c.lineWidth = 2.5; c.setLineDash(dash); c.beginPath();
+                ys.forEach((v, i) => (i ? c.lineTo(X(i + 1), map(v)) : c.moveTo(X(i + 1), map(v)))); c.stroke(); c.setLineDash([]);
+            };
+            const logY = (v) => Y(Math.log10(Math.max(v, 10 ** lo)));
+            ectx.strokeStyle = css().getPropertyValue('--on-surface-variant'); ectx.setLineDash([8, 6]); ectx.lineWidth = 1.5;
+            ectx.beginPath(); ectx.moveTo(X(0), logY(EPS)); ectx.lineTo(X(xMax), logY(EPS)); ectx.stroke(); ectx.setLineDash([]);
+            if (ghost && $('ghost').checked) line(ectx, ghost.errHist, 'rgba(154,160,166,.9)', logY, [6, 5]);
+            line(ectx, errHist, '#ff9800', logY);
+            // velocities
+            let vmax = 0.05;
+            for (const v of velHist) for (const x of v) vmax = Math.max(vmax, Math.abs(x));
+            vmax = niceStep(vmax) * Math.ceil(vmax / niceStep(vmax));
+            ({ X, Y } = chartFrame(vctx, () => [[-vmax, (-vmax).toFixed(2)], [0, '0'], [vmax, vmax.toFixed(2)]], -vmax * 1.05, vmax * 1.05, xMax));
+            VEL.forEach(([, color], k) => line(vctx, velHist.map((v) => v[k]), color, Y, k < 3 ? [] : [7, 4]));
+        }
+
+        function adaptiveGain(x) {                // vpAdaptiveGain: (λ0 − λ∞)·exp(−λ'0·x / (λ0 − λ∞)) + λ∞
+            return (4 - 0.4) * Math.exp(-30 * x / (4 - 0.4)) + 0.4;
+        }
+        function readouts(cMo, e) {
+            $('rIter').textContent = live ? `${iter} frames` : String(iter);
+            $('rErr').textContent = e.toExponential(3);
+            $('rGain').textContent = ($('gainType').value === 'const' ? +$('lambda').value : adaptiveGain(e)).toFixed(3);
+            const cd = vpHomogeneousMatrix.fromArray(servo.getDesiredPose()), d = cMo.data, g = cd.data;
+            let tr = 0;
+            for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) tr += d[4 * r + c] * g[4 * r + c];
+            const dPos = Math.hypot(...sub(camCenter(cMo), camCenter(cd))) * 1000;
+            $('rGoal').textContent = `${dPos.toFixed(1)} mm, ${vpMath.deg(Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2)))).toFixed(2)}°`;
+            const st = live ? (e < LIVE_EPS ? ['on target', 'ok'] : ['follow the instructions', 'run']) : { ready: ['ready', ''], running: [playing ? 'running' : 'paused', 'run'], converged: [`converged in ${iter} iterations`, 'ok'],
+                failed: ['failed (points lost)', 'lost'], stopped: [`not converged after ${MAX_ITER}`, 'lost'] }[state];
+            $('rState').textContent = st[0];
+            $('rState').className = 'state ' + st[1];
+        }
+
+        // ---------- 4. controls ----------
+        function play() {
+            if (state === 'converged' || state === 'failed' || state === 'stopped') reset();
+            playing = true; $('play').textContent = 'Pause';
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false; $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+            render();
+        }
+        function tick() {
+            if (!playing) return;
+            let more = true;
+            for (let k = 0; k < +$('speed').value && more; k++) more = step();
+            if (!more) { playing = false; $('play').textContent = 'Play'; }
+            render();
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+        function randomStart() {                  // random pose that keeps the 4 points well inside the image
+            for (let k = 0; k < 500; k++) {
+                const r = (a) => (2 * Math.random() - 1) * a;
+                const M = new vpHomogeneousMatrix([r(0.15), r(0.12), 0.65 + 0.6 * Math.random()], [deg(r(30)), deg(r(30)), deg(r(120))]);
+                const p = PTS.map((P) => project(M, P));
+                if (p.every((q) => q && q.u > 30 && q.u < W - 30 && q.v > 30 && q.v < H - 30)) return M;
+            }
+            return STARTS.tutorial;
+        }
+        function restartKeepingPlay() { const was = playing; if (was) pause(); reset(); if (was) play(); }
+
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { if (playing) pause(); if (['converged', 'failed', 'stopped'].includes(state)) return; step(); render(); };
+        $('reset').onclick = () => { if (playing) pause(); reset(); };
+        $('newStart').onclick = () => { start = randomStart(); $('start').value = 'random'; restartKeepingPlay(); };
+        $('start').addEventListener('change', () => { start = $('start').value === 'random' ? randomStart() : STARTS[$('start').value]; ghost = null; restartKeepingPlay(); });
+        const syncControls = () => {
+            $('lambdaOut').textContent = (+$('lambda').value).toFixed(2);
+            $('lambda').disabled = $('gainType').value !== 'const';
+        };
+        for (const id of ['mode', 'L', 'gainType']) $(id).addEventListener('change', () => { syncControls(); restartKeepingPlay(); });
+        $('lambda').addEventListener('input', syncControls);
+        $('lambda').addEventListener('change', restartKeepingPlay);
+        $('ghost').addEventListener('change', render);
+        $('speed').addEventListener('change', () => {});
+
+        // orbit the external view
+        const scene = $('scene');
+        let orbitFrom = null;
+        scene.addEventListener('pointerdown', (e) => { orbitFrom = [e.clientX, e.clientY, viewer.az, viewer.el]; scene.setPointerCapture(e.pointerId); });
+        scene.addEventListener('pointermove', (e) => {
+            if (!orbitFrom) return;
+            viewer.az = orbitFrom[2] - (e.clientX - orbitFrom[0]) * 0.01;
+            viewer.el = Math.max(-1.45, Math.min(1.45, orbitFrom[3] + (e.clientY - orbitFrom[1]) * 0.01));
+            drawScene(pose());
+        });
+        scene.addEventListener('pointerup', () => { orbitFrom = null; });
+        scene.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            viewer.zoom = Math.max(0.4, Math.min(4, viewer.zoom * Math.exp(-e.deltaY * 0.001)));
+            drawScene(pose());
+        }, { passive: false });
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+
+        // ---------- 5. camera mode: you are the robot ----------
+        const video = document.createElement('video');
+        const grab = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        const dots = new DotTarget(V), poseEst = new V.Pose();
+        let raf = 0, lastPose = null;
+        const camMsg = (t, warn = false) => { $('camMsg').textContent = t; $('camMsg').classList.toggle('warn', warn); };
+        const setIntrinsics = () => { const k = intrinsicsFromFov(W, H, +$('fov').value); cam = new vpCameraParameters(k.px, k.py, k.u0, k.v0); };
+        const showOut = () => { $('fovOut').textContent = `${$('fov').value}°`; $('goalOut').textContent = `${Math.round(100 * $('goal').value)} cm`; };
+        showOut();
+        $('fov').addEventListener('input', () => { showOut(); if (live) setIntrinsics(); });
+        $('goal').addEventListener('input', () => { showOut(); if (live) reset(); });
+
+        async function cameraOn() {
+            $('camOn').disabled = true;
+            try { await startCamera(video); }
+            catch (e) { camMsg(e.message, true); $('camOn').disabled = false; return; }
+            if (playing) pause();
+            live = true;
+            document.body.classList.add('live');
+            ({ w: W, h: H } = frameSize(video));
+            $('view').width = grab.canvas.width = W; $('view').height = grab.canvas.height = H;
+            setIntrinsics();
+            PTS = TARGET.points; PLATE = 0.09; lastPose = null;
+            reset();
+            $('camOn').hidden = true; $('camOn').disabled = false; $('camOff').hidden = false;
+            camMsg('Show the printed target to the camera, then follow the instructions on the video.');
+            raf = requestAnimationFrame(liveFrame);
+        }
+        function cameraOff() {
+            live = false;
+            cancelAnimationFrame(raf);
+            stopCamera(video);
+            dots.reset();
+            document.body.classList.remove('live');
+            W = 640; H = 480; $('view').width = W; $('view').height = H; cam = SIM_CAM;
+            PTS = SIM_PTS; PLATE = 0.13;
+            $('camOn').hidden = false; $('camOff').hidden = true;
+            camMsg('Camera mode: you are the robot. Print the 4-dot target at 100 % first.');
+            reset(false);
+        }
+        function liveFrame() {
+            if (!live) return;
+            if (video.readyState >= 2) {
+                const g = grabGray(video, grab, W, H);
+                const pts = dots.process(g, W, H);
+                let cMo = null;
+                if (pts) {                        // pose of the target from the 4 dots
+                    poseEst.setCamera(cam.get_px(), cam.get_py(), cam.get_u0(), cam.get_v0());
+                    poseEst.setPoints(PTS.flat(), pts.flatMap((p) => [p.u, p.v]), true);
+                    if (lastPose) poseEst.setInitialPose(Array.from(lastPose.data));
+                    const r = poseEst.compute(lastPose ? 'VIRTUAL_VS' : 'DEMENTHON_LAGRANGE_VIRTUAL_VS');
+                    if (r.ok && r.cMo[11] > 0) cMo = vpHomogeneousMatrix.fromArray(r.cMo);
+                }
+                lastPose = cMo;
+                if (cMo) {                        // the velocity vpServo would command, without moving anything
+                    servo.setPose(Array.from(cMo.data));
+                    lastV = Array.from(servo.computeControlLaw());
+                    iter++;
+                    errHist.push(servo.getErrorNorm()); velHist.push(lastV); camTraj.push(camCenter(cMo));
+                    PTS.forEach((P, i) => imgTraj[i].push(project(cMo, P)));
+                    for (const a of [errHist, velHist, camTraj, ...imgTraj]) if (a.length > LIVE_KEEP) a.splice(0, a.length - LIVE_KEEP);
+                    render();
+                } else {
+                    lastV = null;
+                    ctx.drawImage(grab.canvas, 0, 0);
+                    ctx.save();
+                    ctx.font = '500 15px Roboto, system-ui, sans-serif';
+                    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(8, 8, 330, 28);
+                    ctx.fillStyle = '#ffe082'; ctx.fillText('Looking for the 4-dot target…', 18, 27);
+                    ctx.restore();
+                }
+            }
+            raf = requestAnimationFrame(liveFrame);
+        }
+        // the commanded camera velocity, turned into instructions for a human "robot"
+        function drawInstructions(v, e) {
+            ctx.save();
+            if (e < LIVE_EPS) {
+                ctx.font = '500 22px Roboto, system-ui, sans-serif';
+                ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(W / 2 - 110, H - 56, 220, 40);
+                ctx.fillStyle = '#b9f6ca'; ctx.textAlign = 'center'; ctx.fillText('On target. Hold still!', W / 2, H - 28);
+                ctx.restore(); return;
+            }
+            // arrow for the sideways motion (vx, vy) from the image centre
+            const lin = Math.hypot(v[0], v[1]);
+            if (lin > 0.005) {
+                const L = Math.min(140, 40 + lin * 900), a = Math.atan2(v[1], v[0]), cx = W / 2, cy = H / 2;
+                const x2 = cx + L * Math.cos(a), y2 = cy + L * Math.sin(a);
+                ctx.strokeStyle = ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x2, y2); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(x2 + 6 * Math.cos(a), y2 + 6 * Math.sin(a));
+                ctx.lineTo(x2 - 18 * Math.cos(a - 0.5), y2 - 18 * Math.sin(a - 0.5)); ctx.lineTo(x2 - 18 * Math.cos(a + 0.5), y2 - 18 * Math.sin(a + 0.5)); ctx.fill();
+            }
+            // text: the strongest components first (linear m/s and angular rad/s weighted alike, rotation x 0.25)
+            const items = [
+                [v[0], 'Move the camera right', 'Move the camera left'], [v[1], 'Move the camera down', 'Move the camera up'],
+                [v[2], 'Move closer', 'Move back'], [0.25 * v[3], 'Tilt the camera up', 'Tilt the camera down'],
+                [0.25 * v[4], 'Turn the camera right', 'Turn the camera left'], [0.25 * v[5], 'Roll the camera clockwise', 'Roll the camera anticlockwise'],
+            ].map(([x, pos, neg]) => ({ m: Math.abs(x), text: x > 0 ? pos : neg })).sort((a, b) => b.m - a.m);
+            const top = items.filter((it) => it.m > 0.2 * items[0].m && it.m > 0.003).slice(0, 3);
+            ctx.font = '500 16px Roboto, system-ui, sans-serif';
+            const bw = 350, bh = 12 + 26 * top.length;
+            ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(8, H - bh - 8, bw, bh);
+            top.forEach((it, i) => {
+                const y = H - bh + 14 + 26 * i;
+                ctx.fillStyle = '#fff'; ctx.fillText(it.text, 18, y);
+                ctx.fillStyle = '#ffd54f'; ctx.fillRect(272, y - 11, 70 * it.m / top[0].m, 10);
+            });
+            ctx.restore();
+        }
+        $('camOn').onclick = cameraOn;
+        $('camOff').onclick = cameraOff;
+
+        syncControls();
+        reset(false);
+        for (const b of ['play', 'step', 'reset', 'newStart']) $(b).disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?iter=N: run N iterations and stop there (used to make the gallery thumbnail)
+        const stopAt = +params.get('iter');
+        if (stopAt > 0) { while (iter < stopAt && step()); render(); }
+        window.__servo = { get iter() { return iter; }, get state() { return state; }, get err() { return servo.getErrorNorm(); } };
+    </script>
+</body>
+
+</html>

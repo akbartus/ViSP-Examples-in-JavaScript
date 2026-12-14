@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Moving-edges ellipse tracking - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's moving-edges ellipse tracker (vpMeEllipse) in the browser: follow a round outline, seen in perspective, through a video or your webcam.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .sep { width: 1px; align-self: stretch; background: var(--outline); margin: 0 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled) { opacity: .55; }
+        .toolbar output { font-family: var(--mono); font-size: 12.5px; min-width: 2.2em; display: inline-block; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #000; touch-action: manipulation; }
+        #view.picking { cursor: crosshair; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.dash { width: 20px; height: 0; border-radius: 0; border-top: 2px dashed #00e676; background: none !important; }
+        #err { color: var(--error); font-size: 13px; }
+        #prompt { font-size: 13.5px; margin-top: 6px; min-height: 1.3em; }
+    </style>
+</head>
+
+<body>
+    <h1>Moving-edges ellipse tracking</h1>
+    <p class="lead">ViSP's moving-edges ellipse tracker (<code>vpMeEllipse</code>) follows a round outline seen in
+        perspective: a circle tilted away from the camera looks like an ellipse. The sample clip shows a round sticker
+        on a card while the camera tilts from straight above to a low angle; with the webcam, try a plate, a cup rim or
+        a coin.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works: the tracker keeps an ellipse and sample points spread around it, called <em>moving edges</em>.
+        In each new image every sample point looks a few pixels inwards and outwards, along the normal of the ellipse
+        (the "Search range"), for the position where the image looks most like the edge it saw in the previous frame:
+        same direction, similar contrast. Points that find no edge strong enough (the "Threshold") are dropped. Then a
+        robust least-squares fit puts a new ellipse through the points that were found (five numbers: centre, two
+        axes and an angle), ignoring the ones that disagree with the rest, and the sample points are spread around it
+        again for the next frame.</p>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+        <label title="Fit a circle (3 numbers) instead of an ellipse (5)"><input type="checkbox" id="circle"> Circle only</label>
+    </div>
+
+    <div class="toolbar" id="initBar">
+        <button id="pick" class="tonal" disabled>Click to re-initialise</button>
+        <button id="camera" class="tonal" disabled>Use camera</button>
+        <span class="hint" id="camHint">Camera: point it at a round plate, a cup rim or a coin with a plain
+            background, then click five points spread around its outline.</span>
+    </div>
+
+    <div class="toolbar" id="meBar">
+        <span class="group">Moving edges</span>
+        <label title="How far (px) each sample point searches along the normal">Search range
+            <input type="range" id="range" min="2" max="40" step="1"> <output id="rangeOut"></output></label>
+        <label title="Minimum edge contrast (ViSP's normalized threshold)">Threshold
+            <input type="range" id="thresh" min="2" max="80" step="1"> <output id="threshOut"></output></label>
+        <label title="Distance (px) between sample points around the ellipse">Sample step
+            <input type="range" id="sstep" min="2" max="30" step="1"> <output id="sstepOut"></output></label>
+        <span class="hint">A change re-initialises from the current ellipse.</span>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="line" style="background:#00e676"></i>tracked ellipse</span>
+                <span><i class="dash"></i>its axes</span>
+                <span><i style="background:#00e000"></i>site kept</span>
+                <span><i style="background:#ff9800"></i>rejected: low contrast</span>
+                <span><i style="background:#ffd400"></i>rejected: threshold</span>
+                <span><i style="background:#ff1744"></i>rejected: outlier (robust fit)</span>
+                <span><i style="background:#e040fb"></i>rejected: too near</span>
+                <span><i style="background:#ff40c0;border-radius:0"></i>clicked point</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Tracking</h3>
+                <dl class="readout">
+                    <dt>Source</dt><dd id="rSrc">–</dd>
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>Tracking time</dt><dd id="rMs">–</dd>
+                    <dt>Mean</dt><dd id="rMsAvg">–</dd>
+                    <dt>Sites kept / total</dt><dd id="rSites">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                </dl>
+                <div id="prompt"></div>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Ellipse</h3>
+                <dl class="readout">
+                    <dt>Centre (u, v)</dt><dd id="rC">–</dd>
+                    <dt>Semi-axes a, b (px)</dt><dd id="rAx">–</dd>
+                    <dt>Angle e (deg)</dt><dd id="rE">–</dd>
+                    <dt>Moments n20, n11, n02</dt><dd id="rN">–</dd>
+                    <dt>Off the true outline</dt><dd id="rTruth">–</dd>
+                </dl>
+                <p style="font-size:12.5px;color:var(--on-surface-variant);margin:6px 0 0">
+                    e: angle of the major axis from the u axis (image right, towards down). n20, n11, n02: ViSP's
+                    normalised second-order moments (a² cos² e + b² sin² e)/4 etc. "Off the true outline": largest error
+                    of the centre and the two semi-axes against the outline the clip was rendered with (sample video only).</p>
+            </div>
+        </div>
+    </div>
+
+    <p>Try "Circle only": the tracker then fits a circle (centre and radius) instead of an ellipse. It is fine while
+        the camera looks straight down at the sticker, at the start of the clip, but as the camera tilts the outline
+        becomes an ellipse and the circle can only fit it half-way: the points on the near and far sides of the sticker
+        get rejected and the circle drifts. The search only works if the outline moves less than the search range between
+        two frames; turn the threshold up and the points on weak edges (a white plate on a light table) are dropped first.</p>
+
+    <p class="credits">Sample video: rendered by this repository's own script
+        (<code>tools/asset_generators/me_samples_gen.py</code>): procedural wood, card, sticker and coin, own
+        camera path; no third-party images or textures. GPL-3.0-or-later.</p>
+    <p class="credits">Tracker: ViSP's <code>vpMeEllipse</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their licences).</p>
+    <p class="credits">Method reference: P. Bouthemy, "A maximum likelihood framework for determining moving edges",
+        IEEE Transactions on Pattern Analysis and Machine Intelligence, 1989.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/me/';
+        const W = 640, H = 480;
+        const ME_COLORS = ['#00e000', '#ff9800', '#ffd400', '#ff1744', '#e040fb', '#9e9e9e', '#9e9e9e'];
+
+        // ---------- 1. load ViSP, the clip description and the clip ----------
+        const V = await createViSP();
+        status.textContent = 'Loading sample video…';
+        const meta = await (await fetch(DATA + 'ellipse.json')).json();
+        const N = meta.frames, FPS = meta.fps;
+        $('range').value = meta.me.range; $('thresh').value = meta.me.threshold; $('sstep').value = meta.me.sampleStep;
+
+        const video = document.createElement('video');
+        video.muted = true; video.playsInline = true; video.preload = 'auto';
+        video.src = DATA + meta.video;
+        await new Promise((ok, fail) => {
+            video.addEventListener('loadeddata', ok, { once: true });
+            video.addEventListener('error', () => fail(new Error('cannot load ' + video.src)), { once: true });
+        });
+        // frame-exact access: seek to the middle of frame i
+        async function seek(i) {
+            const t = (i + 0.5) / FPS;
+            if (Math.abs(video.currentTime - t) < 1e-4 && video.readyState >= 2) return;
+            const done = new Promise((ok) => video.addEventListener('seeked', ok, { once: true }));
+            video.currentTime = t;
+            await done;
+        }
+
+        // the current image: drawn on a scratch canvas, RGBA read back for the tracker (it converts to grey itself)
+        const scratchCanvas = document.createElement('canvas');
+        scratchCanvas.width = W; scratchCanvas.height = H;
+        const scratch = scratchCanvas.getContext('2d', { willReadFrequently: true });
+        function grab(src, sw, sh) {          // cover-fit any source into 640x480
+            const s = Math.max(W / sw, H / sh);
+            scratch.drawImage(src, (W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s);
+            return scratch.getImageData(0, 0, W, H).data;
+        }
+
+        // ---------- 2. tracker ----------
+        let tracker = null, tracking = false, lost = false;
+        let rgba = null;                    // pixels of the current frame
+        const me = () => [+$('range').value, +$('thresh').value, +$('sstep').value, meta.me.maskSize];
+        const circle = () => $('circle').checked;
+        const needed = () => (circle() ? 3 : 5);
+        function finishInit(ok) {
+            tracking = ok;
+            lost = !tracking;
+            $('err').textContent = tracking ? '' : 'Initialisation failed: ' + tracker.getLastError();
+            msList = [];
+            return tracking;
+        }
+        function newTracker() {
+            if (tracker) tracker.delete();
+            tracker = new V.MeEllipse();
+            tracker.setMe(...me());
+        }
+        // from points clicked on the outline (>= 5, or >= 3 for a circle), then one track() on the same image
+        function initEllipse(pts) {
+            newTracker();
+            return finishInit(tracker.init(rgba, W, H, pts, circle()) && tracker.track(rgba, W, H));
+        }
+        // from a known ellipse (centre + normalised moments), e.g. the current one with new settings
+        function initFromEllipse(E) {
+            newTracker();
+            return finishInit(tracker.initFromParams(rgba, W, H, E.uc, E.vc, E.n20, E.n11, E.n02, circle()) && tracker.track(rgba, W, H));
+        }
+        const targetPoints = () => meta.targets[0].points;
+
+        // ---------- 3. state ----------
+        let source = 'video';               // or 'camera'
+        let frame = 0, playing = false, timer = 0, lastTick = 0, busy = false;
+        let msList = [], lastMs = NaN;
+        let picking = null;                 // clicked points while re-initialising
+        let stream = null;
+        const cam = document.createElement('video');
+        cam.muted = true; cam.playsInline = true;
+
+        async function restart() {
+            if (source !== 'video') return;
+            frame = 0;
+            await seek(0);
+            rgba = grab(video, video.videoWidth, video.videoHeight);
+            initEllipse(targetPoints());
+            lastMs = NaN;
+            render();
+        }
+
+        function trackCurrent() {
+            if (!tracking) return;
+            const t0 = performance.now();
+            const ok = tracker.track(rgba, W, H);
+            lastMs = performance.now() - t0;
+            msList.push(lastMs);
+            if (msList.length > 120) msList.shift();
+            lost = !ok || tracker.getEllipse().nbPoints < 5;
+            if (!ok) $('err').textContent = tracker.getLastError();
+        }
+
+        async function step() {
+            if (busy) return;
+            busy = true;
+            try {
+                if (source === 'camera') {
+                    if (cam.readyState >= 2) rgba = grab(cam, cam.videoWidth, cam.videoHeight);
+                    if (rgba && !picking) trackCurrent();
+                } else {
+                    let next = frame + 1;
+                    if (next >= N) {
+                        if (!$('loop').checked) { pause(); return; }
+                        await restart();     // the end of the clip is far from its start: start again from the known points
+                        return;
+                    }
+                    await seek(next);
+                    frame = next;
+                    rgba = grab(video, video.videoWidth, video.videoHeight);
+                    trackCurrent();
+                    if (frame === N - 1 && !$('loop').checked) pause();
+                }
+                render();
+            } finally { busy = false; }
+        }
+
+        // ---------- 4. drawing ----------
+        const ctx = $('view').getContext('2d');
+        function render() {
+            ctx.drawImage(scratchCanvas, 0, 0);
+            let E = null, kept = 0, total = 0;
+            if (tracking) {
+                E = tracker.getEllipse();
+                const color = lost ? '#ff5252' : '#00e676';
+                ctx.save();
+                ctx.strokeStyle = color; ctx.lineCap = 'round';
+                // the two axes, dashed, then the ellipse
+                const c = Math.cos(E.e), s = Math.sin(E.e);
+                ctx.lineWidth = 1.2; ctx.setLineDash([6, 6]); ctx.globalAlpha = 0.8;
+                ctx.beginPath();
+                ctx.moveTo(E.uc - E.a * c, E.vc - E.a * s); ctx.lineTo(E.uc + E.a * c, E.vc + E.a * s);
+                ctx.moveTo(E.uc + E.b * s, E.vc - E.b * c); ctx.lineTo(E.uc - E.b * s, E.vc + E.b * c);
+                ctx.stroke();
+                ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 2.5;
+                ctx.beginPath(); ctx.ellipse(E.uc, E.vc, Math.max(E.a, 0.1), Math.max(E.b, 0.1), E.e, 0, 2 * Math.PI); ctx.stroke();
+                ctx.restore();
+                const S = tracker.getSites();
+                for (let k = 0; k < S.length; k += 3) {
+                    total++; if (S[k + 2] === 0) kept++;
+                    ctx.fillStyle = ME_COLORS[Math.min(S[k + 2], 6)];
+                    ctx.fillRect(S[k] - 1.5, S[k + 1] - 1.5, 3, 3);
+                }
+            }
+            if (picking) {
+                ctx.fillStyle = '#ff40c0';
+                for (const [u, v] of picking) ctx.fillRect(u - 3, v - 3, 6, 6);
+            }
+            // overlay text
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            ctx.fillRect(8, 8, 300, 26);
+            ctx.fillStyle = lost ? '#ff8a80' : '#b9f6ca';
+            const what = source === 'video' ? `frame ${frame + 1}/${N}` : 'camera';
+            ctx.fillText(picking ? `${what}   click ${needed() - picking.length} more point(s)` :
+                `${what}   ${tracking ? `${kept}/${total} sites` : 'not initialised'}   ${isNaN(lastMs) ? '' : lastMs.toFixed(2) + ' ms'}`, 16, 26);
+            ctx.restore();
+
+            // readouts
+            $('rSrc').textContent = source === 'video' ? 'sample video' : 'camera';
+            $('rFrame').textContent = source === 'video' ? `${frame + 1} / ${N}` : 'live';
+            $('rMs').textContent = isNaN(lastMs) ? '–' : `${lastMs.toFixed(2)} ms`;
+            $('rMsAvg').textContent = msList.length ? `${(msList.reduce((a, b) => a + b, 0) / msList.length).toFixed(2)} ms` : '–';
+            $('rSites').textContent = tracking ? `${kept} / ${total}` : '–';
+            $('rState').textContent = picking ? 'picking points' : !tracking ? 'not initialised' : lost ? 'lost' : 'tracking OK';
+            $('rState').className = 'state ' + (picking || !tracking ? '' : lost ? 'lost' : 'ok');
+            $('rC').textContent = E ? `${E.uc.toFixed(2)}, ${E.vc.toFixed(2)}` : '–';
+            $('rAx').textContent = E ? `${E.a.toFixed(2)}, ${E.b.toFixed(2)}` : '–';
+            $('rE').textContent = E ? (E.e * 180 / Math.PI).toFixed(1) : '–';
+            $('rN').textContent = E ? `${E.n20.toFixed(0)}, ${E.n11.toFixed(0)}, ${E.n02.toFixed(0)}` : '–';
+            if (E && source === 'video') {
+                const [uc, vc, a, b] = meta.truth.sticker[frame];
+                $('rTruth').textContent = `${Math.max(Math.hypot(E.uc - uc, E.vc - vc), Math.abs(E.a - a), Math.abs(E.b - b)).toFixed(2)} px`;
+            } else $('rTruth').textContent = '–';
+            $('prompt').textContent = picking ? `Click ${needed() - picking.length} more point${needed() - picking.length === 1 ? '' : 's'} on the outline, spread all around it (Esc cancels).`
+                : source === 'camera' && !tracking ? `Click ${needed()} points spread around a round outline in the live image.`
+                : lost ? 'Lost: use "Click to re-initialise".' : '';
+        }
+
+        // ---------- 5. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (source === 'video' && frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            const fps = source === 'camera' ? 0 : +$('fps').value;
+            if (!busy && (!fps || now - lastTick >= 1000 / fps - 2)) { lastTick = now; step(); }
+            timer = requestAnimationFrame(tick);
+        }
+
+        function startPicking() {
+            picking = [];
+            $('view').classList.add('picking');
+            if (source === 'video') pause();    // camera: keep the live image moving while you click
+            render();
+        }
+        function stopPicking() {
+            picking = null;
+            $('view').classList.remove('picking');
+        }
+        $('view').addEventListener('click', (e) => {
+            if (!picking) { if (source === 'camera' && rgba) startPicking(); else return; }
+            const r = $('view').getBoundingClientRect();
+            picking.push([(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]);
+            if (picking.length === needed()) {
+                const pts = picking.flat();
+                const us = picking.map((p) => p[0]), vs = picking.map((p) => p[1]);
+                stopPicking();
+                if (Math.max(...us) - Math.min(...us) < 10 || Math.max(...vs) - Math.min(...vs) < 6)
+                    $('err').textContent = 'The points are too close together; click again, spread around the outline.';
+                else initEllipse(pts);
+            }
+            render();
+        });
+        addEventListener('keydown', (e) => { if (e.key === 'Escape' && picking) { stopPicking(); render(); } });
+
+        // slider or circle change: same ellipse, new settings (setMe must come before init)
+        function reinitFromCurrent() {
+            for (const id of ['range', 'thresh', 'sstep']) $(id + 'Out').value = $(id).value;
+            if (!tracking || !rgba) return;
+            initFromEllipse(tracker.getEllipse());
+            render();
+        }
+        for (const id of ['range', 'thresh', 'sstep']) $(id).addEventListener('input', reinitFromCurrent);
+        $('circle').addEventListener('change', () => { if (picking) { stopPicking(); render(); } reinitFromCurrent(); });
+
+        async function startCamera() {
+            $('err').textContent = '';
+            if (!navigator.mediaDevices?.getUserMedia) {
+                $('err').textContent = 'This browser gives no camera access here: open the page from https:// or http://localhost.';
+                return;
+            }
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'environment' }, audio: false });
+            } catch (e) {
+                $('err').textContent = e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow the camera for this site (address bar) and try again.'
+                    : e.name === 'NotFoundError' ? 'No camera found.' : e.name === 'NotReadableError' ? 'The camera is busy in another app.'
+                    : 'Cannot start the camera: ' + e.message;
+                stream = null;
+                return;
+            }
+            pause();
+            cam.srcObject = stream;
+            await cam.play();
+            source = 'camera';
+            tracking = false; lost = false; msList = []; lastMs = NaN;
+            if (tracker) { tracker.delete(); tracker = null; }
+            $('camera').textContent = 'Stop camera';
+            for (const b of ['step', 'restart', 'loop', 'fps']) $(b).disabled = true;
+            startPicking();
+            play();
+        }
+        async function stopCamera() {
+            pause();
+            stopPicking();
+            if (stream) stream.getTracks().forEach((t) => t.stop());
+            stream = null; cam.srcObject = null;
+            source = 'video';
+            $('camera').textContent = 'Use camera';
+            for (const b of ['step', 'restart', 'loop', 'fps']) $(b).disabled = false;
+            await restart();
+            play();
+        }
+
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => { stopPicking(); restart(); };
+        $('pick').onclick = () => (picking ? (stopPicking(), render()) : startPicking());
+        $('camera').onclick = () => (source === 'camera' ? stopCamera() : startCamera());
+
+        for (const id of ['range', 'thresh', 'sstep']) $(id + 'Out').value = $(id).value;
+        await restart();
+        for (const b of ['play', 'step', 'restart', 'pick', 'camera']) $(b).disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) await step(); }
+        else play();
+        window.__meEllipse = { get frame() { return frame; }, get lost() { return lost; }, get truthErr() { return $('rTruth').textContent; } };
+    </script>
+</body>
+
+</html>

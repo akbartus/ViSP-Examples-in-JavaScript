@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later. Tracker settings (depth camera) for the toy car sequence. -->
+<conf>
+  <depth_normal>
+    <!-- 1 = robust SVD plane fit per face: steadier than 0 (robust 1/Z fit) on this small car -->
+    <feature_estimation_method>1</feature_estimation_method>
+    <PCL_plane_estimation>
+      <method>2</method>
+      <ransac_max_iter>200</ransac_max_iter>
+      <ransac_threshold>0.001</ransac_threshold>
+    </PCL_plane_estimation>
+    <sampling_step>
+      <step_X>1</step_X>
+      <step_Y>1</step_Y>
+    </sampling_step>
+  </depth_normal>
+  <depth_dense>
+    <sampling_step>
+      <step_X>2</step_X>
+      <step_Y>2</step_Y>
+    </sampling_step>
+  </depth_dense>
+  <camera>
+    <px>300</px>
+    <py>300</py>
+    <u0>160</u0>
+    <v0>120</v0>
+  </camera>
+  <face>
+    <!-- stricter than the colour camera: faces seen at a grazing angle give few, mixed depth points -->
+    <angle_appear>60</angle_appear>
+    <angle_disappear>65</angle_disappear>
+    <near_clipping>0.05</near_clipping>
+    <far_clipping>2</far_clipping>
+    <fov_clipping>1</fov_clipping>
+  </face>
+</conf>

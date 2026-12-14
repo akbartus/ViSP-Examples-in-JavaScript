@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Castle tracking (RGB-D) - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's model-based tracker (vpMbGenericTracker) in the browser: track a small castle from its CAD model with moving edges, KLT corners and depth.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .sep { width: 1px; align-self: stretch; background: var(--outline); margin: 0 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled) { opacity: .55; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #000; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        #spark { width: 100%; height: 64px; display: block; border-radius: 8px; box-shadow: none; margin-top: 6px; }
+        #depthCard[hidden] { display: none; }
+        #depthView { width: 100%; display: block; box-shadow: none; border-radius: 8px; background: #000; }
+        .cbar { height: 8px; border-radius: 4px; margin-top: 6px;
+            background: linear-gradient(to right, #30123b, #4662d7, #36aaf9, #1ae4b6, #72fe5e, #c8ef34, #faba39, #f66b19, #ca2a04, #7a0403); }
+        .cbar-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--on-surface-variant); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.cross { width: 10px; height: 10px; border-radius: 0; background: none !important; position: relative; }
+        .legend i.cross::before, .legend i.cross::after { content: ""; position: absolute; background: #00d8ff; }
+        .legend i.cross::before { left: 4px; top: 0; width: 2px; height: 10px; }
+        .legend i.cross::after { top: 4px; left: 0; height: 2px; width: 10px; }
+        #err { color: var(--error); font-size: 13px; }
+        [hidden] { display: none !important; }
+        #liveView { width: 640px; max-width: 100%; display: block; background: #000; cursor: crosshair; touch-action: manipulation; }
+        #camErr { font-size: 13px; color: var(--error); }
+        #camErr.info { color: var(--on-surface-variant); }
+        #initDiagram { display: block; margin: 4px auto; box-shadow: none; background: none; }
+        #initText { font-size: 13.5px; margin: 6px 0 0; }
+        .side .card p.small { font-size: 12.5px; color: var(--on-surface-variant); margin: 6px 0 0; line-height: 1.45; }
+        #liveFov, #boxW, #boxH, #boxD { width: 72px; }
+    </style>
+</head>
+
+<body>
+    <h1>Castle tracking (RGB-D)</h1>
+    <p class="lead">ViSP's generic model-based tracker follows a small castle through a 30-frame RGB-D sequence, using
+        only its 3D CAD model and an initial pose. Turn the visual cues on and off and watch how the pose, the feature
+        counts and the time per frame change.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works: the tracker knows the castle as a 3D CAD model (faces and edges). For each new image it projects
+        the model's visible edges with the current pose, then looks for the real image edge along the normal of each
+        projected edge, at small sample points called <em>moving edges</em>. It can also follow corners on the visible
+        faces with the KLT tracker, and compare the model's faces with the 3D points measured by the depth camera.
+        Finally it updates the pose so that all these errors become as small as possible, with a robust estimator that
+        ignores outliers (ViSP calls this <em>virtual visual servoing</em>).</p>
+
+    <div class="toolbar" id="modeBar">
+        <button id="camStart" disabled>Use camera</button>
+        <span class="hint">No castle at hand? Track a box you have (a shoebox works) live with your webcam.</span>
+        <span id="camErr" role="status"></span>
+    </div>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10" selected>10 fps</option>
+            <option value="15">15 fps</option>
+            <option value="30">30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+    </div>
+
+    <div class="toolbar" id="cueBar">
+        <span class="group">Cues</span>
+        <label><input type="checkbox" id="cueEdge" checked> Edges</label>
+        <label><input type="checkbox" id="cueKlt" checked> Corners (KLT)</label>
+        <label><input type="checkbox" id="cueDepth" checked> Depth</label>
+        <select id="depthType" aria-label="Depth feature">
+            <option value="normal" selected>Depth normal (one plane per face)</option>
+            <option value="dense">Depth dense (every sampled point)</option>
+        </select>
+        <span class="hint">Edges or KLT must stay on. Changing a cue restarts tracking from the initial pose at frame 1.</span>
+    </div>
+
+    <div class="toolbar" id="showBar">
+        <span class="group">Show</span>
+        <label><input type="checkbox" id="showModel" checked> Model</label>
+        <label><input type="checkbox" id="showMe" checked> Moving-edge sites</label>
+        <label><input type="checkbox" id="showKlt" checked> KLT points</label>
+        <label><input type="checkbox" id="showAxes"> Object axes</label>
+        <label><input type="checkbox" id="showAr" checked> AR flag</label>
+        <label><input type="checkbox" id="showDepth" checked> Depth view</label>
+    </div>
+
+    <div class="layout" id="sampleLayout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="line" style="background:#00e676"></i>model (visible edges)</span>
+                <span><i style="background:#00e000"></i>edge site kept</span>
+                <span><i style="background:#ff9800"></i>rejected: low contrast</span>
+                <span><i style="background:#ffd400"></i>rejected: threshold</span>
+                <span><i style="background:#ff1744"></i>rejected: outlier (robust estimator)</span>
+                <span><i style="background:#e040fb"></i>rejected: too near</span>
+                <span><i class="cross"></i>KLT point</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Tracking</h3>
+                <dl class="readout">
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>Tracking time</dt><dd id="rMs">–</dd>
+                    <dt>Mean (this loop)</dt><dd id="rMsAvg">–</dd>
+                    <dt>Projection error</dt><dd id="rErr">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                </dl>
+                <canvas id="spark" width="600" height="128" aria-label="Projection error over the last frames"></canvas>
+                <div class="cbar-labels"><span>projection error, last 60 frames</span><span>dashed: 30° (lost above)</span></div>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Features used</h3>
+                <dl class="readout">
+                    <dt>Moving edges</dt><dd id="rEdge">–</dd>
+                    <dt>KLT points</dt><dd id="rKlt">–</dd>
+                    <dt>Depth</dt><dd id="rDepth">–</dd>
+                </dl>
+            </div>
+            <div class="card">
+                <h3>Pose of the castle in the camera (cMo)</h3>
+                <dl class="readout">
+                    <dt>Translation (mm)</dt><dd id="rT">–</dd>
+                    <dt>Rotation θu (deg)</dt><dd id="rR">–</dd>
+                    <dt>Distance (mm)</dt><dd id="rD">–</dd>
+                </dl>
+            </div>
+            <div class="card" id="depthCard">
+                <h3>Depth frame</h3>
+                <canvas id="depthView" width="320" height="240"></canvas>
+                <div class="cbar"></div>
+                <div class="cbar-labels"><span>0.18 m</span><span>black: no data</span><span>0.50 m</span></div>
+            </div>
+        </div>
+    </div>
+
+    <section id="liveSection" hidden>
+        <div class="toolbar">
+            <button id="camStop">Stop camera</button>
+            <button id="liveReinit" class="outlined">Re-initialise</button>
+            <button id="liveUndo" class="outlined" disabled>Undo point</button>
+            <label title="Horizontal angle of view of your camera; it sets the intrinsics below">Camera field of view
+                <input type="number" id="liveFov" min="20" max="150" step="0.5" value="60"> ° horizontal</label>
+        </div>
+        <div class="toolbar">
+            <span class="group">Box (cm)</span>
+            <label>Width <input type="number" id="boxW" min="1" max="200" step="0.5" value="30"></label>
+            <label>Height <input type="number" id="boxH" min="1" max="200" step="0.5" value="11"></label>
+            <label>Depth <input type="number" id="boxD" min="1" max="200" step="0.5" value="18"></label>
+            <span class="hint">Width is the front side (left to right). Changing the size or the field of view asks for the corners again.</span>
+        </div>
+        <div class="toolbar">
+            <span class="group">Show</span>
+            <label><input type="checkbox" id="liveShowModel" checked> Model</label>
+            <label><input type="checkbox" id="liveShowMe"> Moving-edge sites</label>
+            <label><input type="checkbox" id="liveShowKlt"> KLT points</label>
+            <label><input type="checkbox" id="liveShowAxes"> Object axes</label>
+            <label><input type="checkbox" id="liveShowAr" checked> AR flag</label>
+        </div>
+        <div class="layout">
+            <figure>
+                <canvas id="liveView" width="640" height="480"></canvas>
+                <figcaption>Live camera, not mirrored (a mirrored image would flip the pose). Cues: edges + KLT corners,
+                    no depth. Printed or textured boxes give the KLT tracker more corners.</figcaption>
+            </figure>
+            <div class="side">
+                <div class="card" id="initCard">
+                    <h3>Initialisation: click the corners</h3>
+                    <canvas id="initDiagram" width="220" height="220" aria-label="The box with the corner to click"></canvas>
+                    <p id="initText">–</p>
+                    <p class="small">Put the box on a table with its front (width) side towards the camera and the top
+                        visible, then click the marked corners in the image, in order. The image freezes at the first click.</p>
+                </div>
+                <div class="card">
+                    <h3>Live tracking</h3>
+                    <dl class="readout">
+                        <dt>State</dt><dd><span id="lState" class="state">–</span></dd>
+                        <dt>Projection error</dt><dd id="lErr">–</dd>
+                        <dt>Tracking time</dt><dd id="lMs">–</dd>
+                        <dt>Features</dt><dd id="lFeat">–</dd>
+                        <dt>Distance (mm)</dt><dd id="lD">–</dd>
+                        <dt>Init fit (rms)</dt><dd id="lFit">–</dd>
+                    </dl>
+                </div>
+                <div class="card">
+                    <h3>Camera intrinsics (estimated)</h3>
+                    <dl class="readout">
+                        <dt>Image</dt><dd id="lSize">–</dd>
+                        <dt>px, py</dt><dd id="lPx">–</dd>
+                        <dt>u0, v0</dt><dd id="lU0">–</dd>
+                    </dl>
+                    <p class="small">Built from the field of view and the image size, without lens distortion. Accurate
+                        intrinsics come from a camera calibration (for example ViSP's calibration tutorial with a
+                        chessboard); a wrong field of view shows up mostly as a wrong distance.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <p>The sequence comes with a calibrated camera (intrinsics of the colour and depth sensors and the transform between
+        them) and the real castle. The castle itself can only be tracked on the recorded RGB-D frames, because its depth cue
+        needs a depth camera calibrated to the colour camera and the real castle in front of it, so the camera mode
+        tracks a box instead. At the end of each loop the tracker restarts
+        from the initial pose, because the last frame is far from the first one. The projection error is ViSP's own measure
+        (mean angle between the projected model edges and the image gradient); when edges are off, ViSP does not compute it
+        and the page shows a similar estimate made in JavaScript (marked ≈).</p>
+
+    <p class="credits">Sample data: the "castel" RGB-D sequence, CAD model and tracker settings from
+        <a href="https://github.com/lagadic/visp-images">ViSP-images</a> (Inria), GPL-2.0, used by ViSP's
+        <code>mbtGenericTrackingDepth</code> example.</p>
+    <p class="credits">Tracker: ViSP's <code>vpMbGenericTracker</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their licences).</p>
+    <p class="credits">Method references: A.I. Comport, E. Marchand, M. Pressigout, F. Chaumette, "Real-time markerless
+        tracking for augmented reality: the virtual visual servoing framework", IEEE Transactions on Visualization and
+        Computer Graphics, 2006. S. Trinh, F. Spindler, E. Marchand, F. Chaumette, "A modular framework for model-based
+        visual tracking using edge, texture and depth features", IEEE/RSJ IROS 2018.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters, vpMeterPixelConversion } from '../visp/camera.js';
+        import { drawFrame } from '../visp/draw.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/castle/';
+        const LOST_DEG = 30;
+
+        // ---------- 1. load ViSP and the sequence ----------
+        const V = await createViSP();
+        status.textContent = 'Loading castle sequence…';
+        const man = await (await fetch(DATA + 'manifest.json')).json();
+        const C = man.color, D = man.depth, N = man.frames;
+        const W = C.width, H = C.height;
+        const cam = new vpCameraParameters(C.fx, C.fy, C.cx, C.cy);
+
+        // model + configs into the Emscripten file system
+        const mdir = DATA + man.model.dir + '/';
+        const getBytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+        V.FS.mkdirTree('/castle/' + man.model.parts_dir);
+        await Promise.all([man.model.cao, man.model.config_color, man.model.config_depth,
+            ...man.model.parts.map((p) => man.model.parts_dir + '/' + p)]
+            .map(async (f) => V.FS.writeFile('/castle/' + f, await getBytes(mdir + f))));
+
+        // frames: grey bytes for the tracker, a bitmap for drawing, raw uint16 depth
+        const pad = (i) => String(i).padStart(4, '0');
+        const scratch = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        const frames = new Array(N);
+        let loaded = 0;
+        await Promise.all(Array.from({ length: N }, async (_, i) => {
+            const [png, dep] = await Promise.all([
+                fetch(`${DATA}${C.dir}/${pad(i)}.${C.ext}`).then((r) => r.blob()),
+                fetch(`${DATA}${D.dir}/${pad(i)}.${D.ext}`).then((r) => r.arrayBuffer())]);
+            const bmp = await createImageBitmap(png, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+            frames[i] = { bmp, depth: new Uint16Array(dep), gray: null, depthImg: null };
+            status.textContent = `Loading castle sequence… ${++loaded}/${N}`;
+        }));
+        for (const f of frames) {                      // grey bytes (the PNGs are 8-bit grey, so R = G = B)
+            scratch.drawImage(f.bmp, 0, 0);
+            const rgba = scratch.getImageData(0, 0, W, H).data;
+            f.gray = new Uint8Array(W * H);
+            for (let k = 0; k < f.gray.length; k++) f.gray[k] = rgba[4 * k];
+        }
+
+        // ---------- 2. the tracker ----------
+        let tracker = null, cues = null;
+        function cueState() {
+            return { edge: $('cueEdge').checked, klt: $('cueKlt').checked,
+                normal: $('cueDepth').checked && $('depthType').value === 'normal',
+                dense: $('cueDepth').checked && $('depthType').value === 'dense' };
+        }
+        function makeTracker() {
+            if (tracker) tracker.delete();
+            cues = cueState();
+            const t = new V.MbtTracker();
+            const ok = (r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
+            ok(t.setTrackerType(cues.edge, cues.klt, cues.normal, cues.dense), 'setTrackerType');
+            ok(t.loadConfigXml('/castle/' + man.model.config_color, '/castle/' + man.model.config_depth), 'loadConfigXml');
+            t.setCamera(C.fx, C.fy, C.cx, C.cy);
+            if (t.hasDepth()) {
+                t.setDepthCamera(D.fx, D.fy, D.cx, D.cy, D.width, D.height);
+                ok(t.setDepthMcolor(man.depth_M_color.flat()), 'setDepthMcolor');
+            }
+            ok(t.loadModel('/castle/' + man.model.cao), 'loadModel');
+            tracker = t;
+        }
+
+        // ---------- 3. playback state ----------
+        let frame = -1;                 // index of the last tracked frame
+        let playing = false, timer = 0, lastTick = 0;
+        let loopMs = [], history = [];
+        const stats = {};               // per-cue-combination timing, for the curious (window.__castleStats)
+        window.__castleStats = stats;
+
+        function cueName(c) {
+            return [c.edge && 'edge', c.klt && 'klt', c.normal && 'depthNormal', c.dense && 'depthDense'].filter(Boolean).join('+');
+        }
+
+        function restart() {
+            $('err').textContent = '';
+            try {
+                makeTracker();
+                if (!tracker.initFromPose(frames[0].gray, W, H, man.init_cMo.flat())) throw new Error(tracker.getLastError());
+            } catch (e) { $('err').textContent = 'Tracker set-up failed: ' + e.message; console.error(e); return; }
+            frame = -1;
+            loopMs = [];
+            history = [];
+            step();
+        }
+
+        function step() {
+            let next = frame + 1;
+            if (next >= N) {
+                if (!$('loop').checked) { pause(); return; }
+                // last frame -> first frame is a big jump: start a fresh tracker from the known initial pose
+                // (re-initialising the same tracker keeps internal state, so loops would differ)
+                makeTracker();
+                tracker.initFromPose(frames[0].gray, W, H, man.init_cMo.flat());
+                next = 0;
+                loopMs = [];
+            }
+            const f = frames[next];
+            const t0 = performance.now();
+            const ok = tracker.hasDepth()
+                ? tracker.trackRGBD(f.gray, W, H, f.depth, D.width, D.height, D.scale_to_m)
+                : tracker.track(f.gray, W, H);
+            const ms = performance.now() - t0;
+            frame = next;
+            if (!ok) $('err').textContent = `Frame ${frame + 1}: ${tracker.getLastError()}`;
+            const err = render(ms);
+            const s = stats[cueName(cues)] ??= { n: 0, total: 0, mean: 0, maxErr: 0 };
+            s.maxErr = Math.max(s.maxErr, +err.toFixed(2));
+            if (frame > 0) {            // frame 0 includes the first-call warm-up
+                loopMs.push(ms);
+                s.n++; s.total += ms; s.mean = +(s.total / s.n).toFixed(2);
+            }
+            if (frame === N - 1 && !$('loop').checked) pause();
+        }
+
+        // ---------- 4. drawing ----------
+        const ctx = $('view').getContext('2d');
+        const sctx = $('spark').getContext('2d');
+        const dctx = $('depthView').getContext('2d');
+        const ME_COLORS = ['#00e000', '#ff9800', '#ffd400', '#ff1744', '#e040fb', '#9e9e9e'];
+
+        function render(ms, redraw = false) {
+            const f = frames[frame];
+            const cMo = vpHomogeneousMatrix.fromArray(tracker.getPose());
+            const model = tracker.getModelForDisplay(W, H, false);
+            const feats = tracker.getFeaturesForDisplay();
+            const n = tracker.getNbFeatures();
+            let err = tracker.getProjectionError(), estimated = false;
+            if (!cues.edge) { err = jsProjectionError(f.gray, model.lines); estimated = true; }
+            const lost = !(err < LOST_DEG);
+
+            ctx.drawImage(f.bmp, 0, 0, W, H);
+            if ($('showModel').checked) {
+                ctx.save();
+                ctx.strokeStyle = lost ? '#ff5252' : '#00e676';
+                ctx.lineWidth = 2;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                const L = model.lines;
+                for (let k = 0; k < L.length; k += 4) { ctx.moveTo(L[k], L[k + 1]); ctx.lineTo(L[k + 2], L[k + 3]); }
+                ctx.stroke();
+                ctx.restore();
+            }
+            if ($('showMe').checked) {
+                const E = feats.edges;
+                for (let k = 0; k < E.length; k += 3) {
+                    ctx.fillStyle = ME_COLORS[Math.min(E[k + 2], 5)];
+                    ctx.fillRect(E[k] - 1.5, E[k + 1] - 1.5, 3, 3);
+                }
+            }
+            if ($('showKlt').checked) {
+                const K = feats.klt;
+                ctx.save();
+                ctx.strokeStyle = '#00d8ff';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                for (let k = 0; k < K.length; k += 3) {
+                    const x = K[k], y = K[k + 1];
+                    ctx.moveTo(x - 3, y); ctx.lineTo(x + 3, y); ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3);
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+            if ($('showAxes').checked) drawFrame(ctx, cMo, cam, 0.05, 2);
+            if ($('showAr').checked) drawFlag(cMo, frame);
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            ctx.fillRect(8, 8, 210, 26);
+            ctx.fillStyle = lost ? '#ff8a80' : '#b9f6ca';
+            ctx.fillText(`frame ${frame + 1}/${N}   error ${estimated ? '≈' : ''}${err.toFixed(1)}°`, 16, 26);
+            ctx.restore();
+
+            // readouts
+            $('rFrame').textContent = `${frame + 1} / ${N}`;
+            if (!redraw) $('rMs').textContent = frame === 0 ? `${ms.toFixed(1)} ms (first call)` : `${ms.toFixed(1)} ms`;
+            const avg = loopMs.length ? loopMs.reduce((a, b) => a + b, 0) / loopMs.length : NaN;
+            $('rMsAvg').textContent = loopMs.length ? `${avg.toFixed(1)} ms (${cueName(cues)})` : '–';
+            $('rErr').textContent = `${estimated ? '≈ ' : ''}${err.toFixed(1)}°`;
+            $('rState').textContent = lost ? 'lost' : 'tracking OK';
+            $('rState').className = 'state ' + (lost ? 'lost' : 'ok');
+            let kept = 0;
+            for (let k = 2; k < feats.edges.length; k += 3) if (feats.edges[k] === 0) kept++;
+            $('rEdge').textContent = cues.edge ? `${kept} kept of ${n.edge} sites` : 'off';
+            $('rKlt').textContent = cues.klt ? String(n.klt) : 'off';
+            $('rDepth').textContent = cues.normal ? `${n.depthNormal} face planes` : cues.dense ? `${n.depthDense} points` : 'off';
+            const tu = cMo.getThetaUVector();
+            const t = cMo.getTranslationVector();
+            $('rT').textContent = Array.from(t, (v) => (v * 1000).toFixed(1)).join(', ');
+            $('rR').textContent = Array.from(tu, (v) => vpMath.deg(v).toFixed(1)).join(', ');
+            $('rD').textContent = (Math.hypot(t[0], t[1], t[2]) * 1000).toFixed(1);
+
+            if (!redraw) history.push(err);
+            if (history.length > 60) history.shift();
+            drawSpark();
+            if ($('showDepth').checked) drawDepth(f);
+            return err;
+        }
+
+        function drawSpark() {
+            const w = sctx.canvas.width, h = sctx.canvas.height, maxDeg = 60;
+            const css = getComputedStyle(document.documentElement);
+            sctx.clearRect(0, 0, w, h);
+            sctx.fillStyle = css.getPropertyValue('--surface-container');
+            sctx.fillRect(0, 0, w, h);
+            const y = (d) => h - Math.min(d, maxDeg) / maxDeg * (h - 8) - 4;
+            const bw = w / 60;
+            history.forEach((d, i) => {
+                sctx.fillStyle = d < LOST_DEG ? css.getPropertyValue('--success') : css.getPropertyValue('--error');
+                sctx.globalAlpha = i === history.length - 1 ? 1 : 0.55;
+                sctx.fillRect(i * bw + 1, y(d), bw - 2, h - y(d));
+            });
+            sctx.globalAlpha = 1;
+            sctx.strokeStyle = css.getPropertyValue('--on-surface-variant');
+            sctx.setLineDash([8, 6]);
+            sctx.lineWidth = 2;
+            sctx.beginPath(); sctx.moveTo(0, y(LOST_DEG)); sctx.lineTo(w, y(LOST_DEG)); sctx.stroke();
+            sctx.setLineDash([]);
+        }
+
+        // depth frame as a colour map (Turbo-like ramp, 0.18 m .. 0.50 m)
+        const RAMP = ['#30123b', '#4662d7', '#36aaf9', '#1ae4b6', '#72fe5e', '#c8ef34', '#faba39', '#f66b19', '#ca2a04', '#7a0403']
+            .map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+        const LUT = new Uint8Array(256 * 3);
+        for (let i = 0; i < 256; i++) {
+            const x = i / 255 * (RAMP.length - 1), a = Math.floor(x), b = Math.min(a + 1, RAMP.length - 1), t = x - a;
+            for (let c = 0; c < 3; c++) LUT[i * 3 + c] = RAMP[a][c] * (1 - t) + RAMP[b][c] * t;
+        }
+        const depthCanvas = new OffscreenCanvas(D.width, D.height);
+        const depthCtx = depthCanvas.getContext('2d');
+        function drawDepth(f) {
+            if (!f.depthImg) {
+                const img = new ImageData(D.width, D.height), px = img.data, s = D.scale_to_m, z0 = 0.18, z1 = 0.50;
+                for (let k = 0; k < f.depth.length; k++) {
+                    const raw = f.depth[k];
+                    if (raw === 0) { px[4 * k + 3] = 255; continue; }
+                    const i = Math.max(0, Math.min(255, Math.round((raw * s - z0) / (z1 - z0) * 255))) * 3;
+                    px[4 * k] = LUT[i]; px[4 * k + 1] = LUT[i + 1]; px[4 * k + 2] = LUT[i + 2]; px[4 * k + 3] = 255;
+                }
+                f.depthImg = img;
+            }
+            depthCtx.putImageData(f.depthImg, 0, 0);
+            dctx.drawImage(depthCanvas, 0, 0, dctx.canvas.width, dctx.canvas.height);
+        }
+
+        // AR: a flag on a pole standing on the castle's flat courtyard (object frame, metres; +y points up in
+        // chateau.cao). The tower top would be the obvious place, but it sits at the top border of the images.
+        const BASE = [-0.095, 0.08076, -0.012];
+        const POLE_H = 0.055, FLAG_W = 0.04, FLAG_H = 0.024;
+        function project(cMo, P) {
+            const c = cMo.applyToPoint(P);
+            if (c[2] < 0.01) return null;
+            const ip = vpMeterPixelConversion.convertPoint(cam, c[0] / c[2], c[1] / c[2]);
+            return [ip.u, ip.v];
+        }
+        function drawFlag(cMo, i) {
+            const [x0, y0, z0] = BASE;
+            const ph = (i / N) * Math.PI * 4;
+            const pts = [];
+            for (let s = 0; s <= 8; s++) {             // waving flag: a strip of quads along +x
+                const u = s / 8, wave = Math.sin(u * 5 - ph) * 0.006 * u;
+                pts.push([[x0 + u * FLAG_W, y0 + POLE_H - FLAG_H * (0.05 * u), z0 + wave],
+                          [x0 + u * FLAG_W, y0 + POLE_H - FLAG_H * (1 - 0.05 * u), z0 + wave]]);
+            }
+            const top = project(cMo, [x0, y0 + POLE_H + 0.004, z0]), base = project(cMo, [x0, y0, z0]);
+            if (!top || !base) return;
+            ctx.save();
+            // base plate (square under the pole)
+            const plate = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => project(cMo, [x0 + a * 0.008, y0, z0 + b * 0.008]));
+            if (plate.every(Boolean)) {
+                ctx.fillStyle = 'rgba(60,60,60,.9)';
+                ctx.beginPath(); plate.forEach((p, k) => (k ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.closePath(); ctx.fill();
+            }
+            ctx.strokeStyle = '#e0e0e0';
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(...base); ctx.lineTo(...top); ctx.stroke();
+            ctx.fillStyle = '#ffd54f';
+            ctx.beginPath(); ctx.arc(top[0], top[1], 3, 0, 2 * Math.PI); ctx.fill();
+            for (let s = 0; s < 8; s++) {
+                const q = [pts[s][0], pts[s + 1][0], pts[s + 1][1], pts[s][1]].map((P) => project(cMo, P));
+                if (!q.every(Boolean)) continue;
+                const shade = 0.75 + 0.25 * Math.cos(s / 8 * 5 - ph);
+                ctx.fillStyle = `rgb(${Math.round(230 * shade)},${Math.round(40 * shade)},${Math.round(50 * shade)})`;
+                ctx.beginPath(); q.forEach((p, k) => (k ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.closePath(); ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        // Projection error estimate when the edge tracker is off (ViSP computes it only for edges): mean angle
+        // between each visible model edge's normal and the image gradient at sample points every 5 px, ignoring
+        // flat pixels. Close to ViSP's value on this sequence, but not identical.
+        function jsProjectionError(g, lines, stepPx = 5) {
+            let sum = 0, cnt = 0;
+            for (let k = 0; k < lines.length; k += 4) {
+                const x1 = lines[k], y1 = lines[k + 1], x2 = lines[k + 2], y2 = lines[k + 3];
+                const len = Math.hypot(x2 - x1, y2 - y1);
+                if (len < 10) continue;
+                const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+                for (let s = stepPx; s < len - stepPx; s += stepPx) {
+                    const x = Math.round(x1 + (x2 - x1) * s / len), y = Math.round(y1 + (y2 - y1) * s / len);
+                    if (x < 3 || y < 3 || x >= W - 3 || y >= H - 3) continue;
+                    let gx = 0, gy = 0;               // 5x5 Sobel-like kernel
+                    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+                        const v = g[(y + dy) * W + x + dx];
+                        gx += Math.sign(dx) * (3 - Math.abs(dy)) * v;
+                        gy += Math.sign(dy) * (3 - Math.abs(dx)) * v;
+                    }
+                    const m = Math.hypot(gx, gy);
+                    if (m < 100) continue;
+                    sum += vpMath.deg(Math.acos(Math.min(1, Math.abs(gx * nx + gy * ny) / m)));
+                    cnt++;
+                }
+            }
+            return cnt ? sum / cnt : 90;
+        }
+
+        // ---------- 5. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            const fps = +$('fps').value;
+            if (!fps || now - lastTick >= 1000 / fps - 2) { lastTick = now; step(); }
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+        function enforceCues() {                // ViSP needs edges and/or KLT; depth alone is not enough
+            $('cueEdge').disabled = !$('cueKlt').checked;
+            $('cueKlt').disabled = !$('cueEdge').checked;
+            $('cueEdge').parentElement.title = $('cueEdge').disabled ? 'Edges or KLT must stay on' : '';
+            $('cueKlt').parentElement.title = $('cueKlt').disabled ? 'Edges or KLT must stay on' : '';
+            $('depthType').disabled = !$('cueDepth').checked;
+        }
+
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => restart();
+        for (const id of ['cueEdge', 'cueKlt', 'cueDepth', 'depthType'])
+            $(id).addEventListener('change', () => { enforceCues(); restart(); });
+        for (const id of ['showModel', 'showMe', 'showKlt', 'showAxes', 'showAr'])
+            $(id).addEventListener('change', () => { if (frame >= 0) render(0, true); });
+        $('showDepth').addEventListener('change', () => {
+            $('depthCard').hidden = !$('showDepth').checked;
+            if ($('showDepth').checked && frame >= 0) drawDepth(frames[frame]);
+        });
+
+        // ---------- 6. live camera: track a box instead of the castle ----------
+        // The castle needs its recorded RGB-D data (depth camera calibrated to the colour camera, and the real castle),
+        // so the live mode tracks a box the user has: a .cao box model is written into the WASM file system from the
+        // size inputs, the user clicks 4 corners, vpPose gives the initial pose, then edges + KLT track it (no depth).
+        const LOST_FRAMES = 8;          // this many bad frames in a row = lost, ask for the clicks again
+        // box frame: origin at the centre of the bottom face, x along the width (to the right seen from the front),
+        // y from the front face to the back, z up; corners 0-3 bottom, 4-7 top (same order as a ViSP box .cao)
+        const CORNER_SIGNS = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+        const INIT_CORNERS = [[4, 'top front left'], [5, 'top front right'], [6, 'top back right'], [0, 'bottom front left']];
+        const live = { on: false, src: null, W: 0, H: 0, srcW: 0, srcH: 0, cam: null, tracker: null, pose: null,
+            proc: null, rgba: null, mode: 'init', clicks: [], frozen: false, lostRun: 0, n: 0, lastStamp: -1, raf: 0,
+            msg: '', ms: 0, err: 0, fit: NaN, box: null, wasPlaying: false };
+        window.__live = live;
+        const lctx = $('liveView').getContext('2d');
+
+        function boxCorner(i, b = live.box) {
+            const [sx, sy, sz] = CORNER_SIGNS[i];
+            return [sx * b.w / 2, sy * b.d / 2, sz * b.h];
+        }
+        function writeBoxModel() {
+            const cm = (id, def) => Math.min(200, Math.max(1, +$(id).value || def)) / 100;
+            live.box = { w: cm('boxW', 30), h: cm('boxH', 11), d: cm('boxD', 18) };
+            const pts = CORNER_SIGNS.map((_, i) => boxCorner(i).map((v) => v.toFixed(5)).join(' '));
+            V.FS.mkdirTree('/box');
+            V.FS.writeFile('/box/box.cao', ['V1', '# box generated by the page (metres)', '8', ...pts, '0', '0',
+                '6', '4 0 3 2 1', '4 4 5 6 7', '4 0 1 5 4', '4 3 7 6 2', '4 0 4 7 3', '4 1 2 6 5', '0', '0', ''].join('\n'));
+            const step = Math.max(4, Math.round(Math.min(live.box.w, live.box.h, live.box.d) * 60));
+            V.FS.writeFile('/box/box.xml', `<?xml version="1.0"?>
+<conf>
+  <ecm><mask><size>5</size><nb_mask>180</nb_mask></mask><range><tracking>12</tracking></range>
+    <contrast><edge_threshold_type>1</edge_threshold_type><edge_threshold>20</edge_threshold><mu1>0.5</mu1><mu2>0.5</mu2></contrast>
+    <sample><step>${step}</step></sample></ecm>
+  <klt><mask_border>5</mask_border><max_features>300</max_features><window_size>5</window_size><quality>0.01</quality>
+    <min_distance>8</min_distance><harris>0.01</harris><size_block>3</size_block><pyramid_lvl>3</pyramid_lvl></klt>
+  <face><angle_appear>70</angle_appear><angle_disappear>80</angle_disappear><near_clipping>0.05</near_clipping>
+    <far_clipping>5</far_clipping><fov_clipping>1</fov_clipping></face>
+</conf>
+`);
+        }
+
+        async function openSource() {
+            if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { name: 'NoMediaDevices' });
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+                video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'environment' } } });
+            const video = document.createElement('video');
+            video.muted = true; video.playsInline = true; video.srcObject = stream;
+            await video.play();
+            if (!video.videoWidth) await new Promise((ok) => video.addEventListener('loadedmetadata', ok, { once: true }));
+            return { get width() { return video.videoWidth; }, get height() { return video.videoHeight; },
+                stamp: () => video.currentTime,
+                draw: (c, w, h) => c.drawImage(video, 0, 0, w, h),
+                stop: () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
+        }
+        function cameraErrorText(e) {
+            const n = e?.name || '';
+            if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError')
+                return 'Camera access was not allowed. Allow the camera for this site (usually the camera icon in the address bar), then click Use camera again.';
+            if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError')
+                return 'No camera was found. Connect a webcam (or open this page on a phone) and try again; the sample sequence keeps working.';
+            if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError')
+                return 'The camera could not start; another app may be using it. Close that app and try again.';
+            if (n === 'NoMediaDevices')
+                return 'This browser does not offer camera access here. Open the page over https (or localhost) in a current browser.';
+            return `The camera could not start (${n || e?.message || 'unknown error'}).`;
+        }
+
+        // image size (at most 640 px on the long side, for speed) and the pinhole intrinsics from the field of view
+        function setupSize() {
+            live.srcW = live.src.width; live.srcH = live.src.height;
+            const s = Math.min(1, 640 / Math.max(live.srcW, live.srcH));
+            live.W = Math.round(live.srcW * s); live.H = Math.round(live.srcH * s);
+            live.proc = new OffscreenCanvas(live.W, live.H).getContext('2d', { willReadFrequently: true });
+            $('liveView').width = live.W; $('liveView').height = live.H;
+            setupCamera('Click the corners to start tracking.');
+        }
+        function setupCamera(msg) {
+            const fov = Math.min(150, Math.max(20, +$('liveFov').value || 60));
+            const px = live.W / 2 / Math.tan(vpMath.rad(fov) / 2);
+            live.cam = new vpCameraParameters(px, px, live.W / 2, live.H / 2);
+            $('lSize').textContent = `${live.W} × ${live.H}` + (live.W !== live.srcW ? ` (from ${live.srcW} × ${live.srcH})` : '');
+            $('lPx').textContent = `${px.toFixed(1)}, ${px.toFixed(1)}`;
+            $('lU0').textContent = `${(live.W / 2).toFixed(1)}, ${(live.H / 2).toFixed(1)}`;
+            beginInit(msg);
+        }
+        function newLiveTracker() {
+            if (live.tracker) live.tracker.delete();
+            const t = new V.MbtTracker(), k = live.cam;
+            const ok = (r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
+            ok(t.setTrackerType(true, true, false, false), 'setTrackerType');
+            ok(t.loadConfigXml('/box/box.xml', ''), 'loadConfigXml');
+            t.setCamera(k.get_px(), k.get_py(), k.get_u0(), k.get_v0());
+            ok(t.loadModel('/box/box.cao'), 'loadModel');
+            live.tracker = t;
+        }
+        function beginInit(msg) {
+            live.mode = 'init'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
+            updateInitUi();
+        }
+
+        // pose from the 4 clicked corners (not coplanar): Dementhon refined by virtual visual servoing
+        function poseFromClicks(clicks) {
+            const k = live.cam;
+            const p = live.pose ??= new V.Pose();
+            p.setCamera(k.get_px(), k.get_py(), k.get_u0(), k.get_v0());
+            const obj = INIT_CORNERS.flatMap(([i]) => boxCorner(i));
+            if (!p.setPoints(obj, clicks.flat(), true)) return { ok: false, msg: p.getLastError() };
+            let best = null;
+            for (const m of ['DEMENTHON_VIRTUAL_VS', 'DEMENTHON_LAGRANGE_VIRTUAL_VS']) {
+                const r = p.compute(m);
+                if (!r.ok) continue;
+                const M = r.cMo;
+                const inFront = INIT_CORNERS.every(([i]) => { const X = boxCorner(i); return M[8] * X[0] + M[9] * X[1] + M[10] * X[2] + M[11] > 0.05; });
+                if (inFront && (!best || r.rmsPx < best.rmsPx)) best = r;
+            }
+            if (!best) return { ok: false, msg: 'No pose fits these clicks (the box would be behind the camera). Check the click order and click again.' };
+            const maxRms = Math.max(8, live.W / 50);
+            if (!(best.rmsPx < maxRms))
+                return { ok: false, msg: `The clicks do not fit the box (${best.rmsPx.toFixed(1)} px off). Check the order, the box size and the field of view, then click again.` };
+            return best;
+        }
+        function addClick(u, v) {
+            if (!live.on || live.mode !== 'init') return;
+            live.frozen = true;                 // keep the image the user is clicking on
+            live.clicks.push([u, v]);
+            live.msg = '';
+            if (live.clicks.length < INIT_CORNERS.length) { updateInitUi(); drawLive(); return; }
+            const r = poseFromClicks(live.clicks);
+            if (!r.ok) { beginInit(r.msg); drawLive(); return; }
+            try {
+                newLiveTracker();
+                if (!live.tracker.initFromPose(live.rgba, live.W, live.H, Array.from(r.cMo))) throw new Error(live.tracker.getLastError());
+            } catch (e) { console.error(e); beginInit('Tracker set-up failed: ' + e.message); return; }
+            live.fit = r.rmsPx;
+            live.err = NaN; live.ms = NaN;   // nothing tracked yet
+            live.mode = 'track'; live.frozen = false; live.clicks = []; live.lostRun = 0; live.n = 0;
+            updateInitUi();
+            drawLive();
+        }
+
+        function liveStep() {
+            const src = live.src;
+            if (!src) return;
+            if (src.width && (src.width !== live.srcW || src.height !== live.srcH)) setupSize();   // e.g. phone rotated
+            if (live.frozen) return;
+            const st = src.stamp();
+            if (st === live.lastStamp) return;
+            live.lastStamp = st;
+            src.draw(live.proc, live.W, live.H);
+            live.rgba = live.proc.getImageData(0, 0, live.W, live.H).data;
+            if (live.mode === 'track') {
+                const t0 = performance.now();
+                const ok = live.tracker.track(live.rgba, live.W, live.H);
+                live.ms = performance.now() - t0;
+                live.n++;
+                const err = live.tracker.getProjectionError(), M = live.tracker.getPose();
+                const sane = M.every(Number.isFinite) && M[11] > 0.05 && M[11] < 5;
+                live.err = err;
+                live.lostRun = (!ok || !sane || !(err < LOST_DEG)) ? live.lostRun + 1 : 0;
+                if (live.lostRun >= LOST_FRAMES) beginInit('Tracking lost: click the corners again.');
+            }
+            drawLive();
+        }
+        live.step = liveStep;                   // lets a test drive frames when the page is in a background tab
+        function liveTick() {
+            if (!live.on) return;
+            live.raf = requestAnimationFrame(liveTick);
+            try { liveStep(); } catch (e) { console.error(e); stopCamera('Live tracking stopped: ' + e.message); }
+        }
+
+        // AR flag on the middle of the box's top face (box frame, z up), sized from the box
+        function liveFlag(c, k, cMo, i) {
+            const b = live.box, s = Math.min(b.w, b.d), z0 = b.h;
+            const POLE = 0.9 * s, FW = 0.55 * s, FH = 0.33 * s, ph = i * 0.12;
+            const proj = (P) => {
+                const q = cMo.applyToPoint(P);
+                if (q[2] < 0.01) return null;
+                const ip = vpMeterPixelConversion.convertPoint(k, q[0] / q[2], q[1] / q[2]);
+                return [ip.u, ip.v];
+            };
+            const pts = [];
+            for (let j = 0; j <= 8; j++) {
+                const u = j / 8, wave = Math.sin(u * 5 - ph) * 0.12 * FH * u;
+                pts.push([[u * FW, wave, z0 + POLE - FH * 0.05 * u], [u * FW, wave, z0 + POLE - FH * (1 - 0.05 * u)]]);
+            }
+            const top = proj([0, 0, z0 + POLE + 0.05 * FH]), base = proj([0, 0, z0]);
+            if (!top || !base) return;
+            c.save();
+            const plate = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, d]) => proj([a * 0.08 * s, d * 0.08 * s, z0]));
+            if (plate.every(Boolean)) {
+                c.fillStyle = 'rgba(60,60,60,.9)';
+                c.beginPath(); plate.forEach((p, j) => (j ? c.lineTo(...p) : c.moveTo(...p))); c.closePath(); c.fill();
+            }
+            c.strokeStyle = '#e0e0e0'; c.lineWidth = 3; c.lineCap = 'round';
+            c.beginPath(); c.moveTo(...base); c.lineTo(...top); c.stroke();
+            c.fillStyle = '#ffd54f'; c.beginPath(); c.arc(top[0], top[1], 3, 0, 2 * Math.PI); c.fill();
+            for (let j = 0; j < 8; j++) {
+                const q = [pts[j][0], pts[j + 1][0], pts[j + 1][1], pts[j][1]].map(proj);
+                if (!q.every(Boolean)) continue;
+                const shade = 0.75 + 0.25 * Math.cos(j / 8 * 5 - ph);
+                c.fillStyle = `rgb(${Math.round(230 * shade)},${Math.round(40 * shade)},${Math.round(50 * shade)})`;
+                c.beginPath(); q.forEach((p, m) => (m ? c.lineTo(...p) : c.moveTo(...p))); c.closePath(); c.fill();
+            }
+            c.restore();
+        }
+
+        const CLICK_COLORS = ['#ff5252', '#ffd740', '#40c4ff', '#69f0ae'];
+        function drawLive() {
+            const c = lctx, k = live.cam, W2 = live.W;
+            c.drawImage(live.proc.canvas, 0, 0);
+            let banner, bad = false;
+            if (live.mode === 'track') {
+                const t = live.tracker, cMo = vpHomogeneousMatrix.fromArray(t.getPose());
+                const shaky = live.lostRun > 0;
+                if ($('liveShowModel').checked) {
+                    const L = t.getModelForDisplay(live.W, live.H, false).lines;
+                    c.save(); c.strokeStyle = shaky ? '#ff5252' : '#00e676'; c.lineWidth = 2; c.lineCap = 'round';
+                    c.beginPath();
+                    for (let q = 0; q < L.length; q += 4) { c.moveTo(L[q], L[q + 1]); c.lineTo(L[q + 2], L[q + 3]); }
+                    c.stroke(); c.restore();
+                }
+                const feats = t.getFeaturesForDisplay();
+                if ($('liveShowMe').checked) {
+                    const E = feats.edges;
+                    for (let q = 0; q < E.length; q += 3) { c.fillStyle = ME_COLORS[Math.min(E[q + 2], 5)]; c.fillRect(E[q] - 1.5, E[q + 1] - 1.5, 3, 3); }
+                }
+                if ($('liveShowKlt').checked) {
+                    const K = feats.klt;
+                    c.save(); c.strokeStyle = '#00d8ff'; c.lineWidth = 1.2; c.beginPath();
+                    for (let q = 0; q < K.length; q += 3) { const x = K[q], y = K[q + 1]; c.moveTo(x - 3, y); c.lineTo(x + 3, y); c.moveTo(x, y - 3); c.lineTo(x, y + 3); }
+                    c.stroke(); c.restore();
+                }
+                if ($('liveShowAxes').checked) drawFrame(c, cMo, k, Math.min(live.box.w, live.box.d) / 2, 2);
+                if ($('liveShowAr').checked) liveFlag(c, k, cMo, live.n);
+                const n = t.getNbFeatures();
+                let kept = 0;
+                for (let q = 2; q < feats.edges.length; q += 3) if (feats.edges[q] === 0) kept++;
+                const tr = cMo.getTranslationVector();
+                const fresh = !Number.isFinite(live.err);     // just initialised, no frame tracked yet
+                $('lErr').textContent = fresh ? '–' : `${live.err.toFixed(1)}°`;
+                $('lMs').textContent = fresh ? '–' : `${live.ms.toFixed(1)} ms`;
+                $('lFeat').textContent = `${kept}/${n.edge} edges, ${n.klt} KLT`;
+                $('lD').textContent = (Math.hypot(tr[0], tr[1], tr[2]) * 1000).toFixed(0);
+                $('lFit').textContent = `${live.fit.toFixed(1)} px`;
+                bad = shaky;
+                banner = fresh ? 'initialised: move slowly' : shaky ? `unsure (${live.lostRun}/${LOST_FRAMES})   error ${live.err.toFixed(1)}°`
+                    : `tracking   error ${live.err.toFixed(1)}°`;
+                $('lState').textContent = shaky ? 'unsure' : 'tracking OK';
+                $('lState').className = 'state ' + (shaky ? 'lost' : 'ok');
+            } else {
+                live.clicks.forEach(([u, v], i) => {
+                    c.save();
+                    c.fillStyle = CLICK_COLORS[i]; c.strokeStyle = '#000'; c.lineWidth = 2;
+                    c.beginPath(); c.arc(u, v, 6, 0, 2 * Math.PI); c.fill(); c.stroke();
+                    c.font = '600 13px Roboto, system-ui, sans-serif'; c.fillStyle = '#fff';
+                    c.strokeText(String(i + 1), u + 9, v - 7); c.fillText(String(i + 1), u + 9, v - 7);
+                    c.restore();
+                });
+                const i = live.clicks.length;
+                bad = /lost|not|No pose|failed/.test(live.msg);
+                banner = `click ${i + 1}/4: ${INIT_CORNERS[i][1]} corner` + (live.frozen ? '   (image frozen)' : '');
+                $('lState').textContent = live.msg.startsWith('Tracking lost') ? 'lost' : 'waiting for clicks';
+                $('lState').className = 'state' + (live.msg.startsWith('Tracking lost') ? ' lost' : '');
+            }
+            c.save();
+            c.font = '500 14px Roboto, system-ui, sans-serif';
+            const tw = Math.min(W2 - 16, c.measureText(banner).width + 16);
+            c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, 8, tw, 26);
+            c.fillStyle = bad ? '#ff8a80' : '#b9f6ca'; c.fillText(banner, 16, 26);
+            if (live.mode === 'init' && live.msg) {
+                c.font = '500 13px Roboto, system-ui, sans-serif';
+                c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, live.H - 34, W2 - 16, 26);
+                c.fillStyle = '#ffd180'; c.fillText(live.msg, 16, live.H - 16, W2 - 32);
+            }
+            c.restore();
+        }
+
+        // the small diagram: the box in an oblique view (front face towards you), the corner to click ringed
+        function updateInitUi() {
+            const tracking = live.mode === 'track';
+            $('liveUndo').disabled = tracking || !live.clicks.length;
+            const i = live.clicks.length;
+            $('initText').innerHTML = tracking ? 'Tracking. Click <b>Re-initialise</b> to click the corners again.'
+                : (live.msg ? `<span style="color:var(--error)">${live.msg}</span><br>` : '') +
+                  `Click corner <b>${i + 1} of 4</b>: the <b>${INIT_CORNERS[i][1]}</b> corner of the box.`;
+            const b = live.box, c = $('initDiagram').getContext('2d');
+            const css = getComputedStyle(document.documentElement);
+            const ink = css.getPropertyValue('--on-surface-variant') || '#555';
+            const S = 150 / Math.max(b.w + 0.5 * b.d, b.h + 0.5 * b.d), ox = 110 - S * (b.w + 0.45 * b.d) / 2, oy = 200;
+            const P = (X) => [ox + S * (X[0] + b.w / 2 + 0.45 * (X[1] + b.d / 2)), oy - S * (X[2] + 0.35 * (X[1] + b.d / 2)) - 10];
+            const face = (idx, fill) => {
+                c.fillStyle = fill; c.strokeStyle = '#4e342e'; c.lineWidth = 1.5;
+                c.beginPath(); idx.forEach((j, m) => (m ? c.lineTo : c.moveTo).call(c, ...P(boxCorner(j)))); c.closePath(); c.fill(); c.stroke();
+            };
+            c.clearRect(0, 0, 220, 220);
+            face([4, 5, 6, 7], '#e0b77e');      // top
+            face([1, 2, 6, 5], '#b8874f');      // right side
+            face([0, 1, 5, 4], '#cf9f62');      // front
+            c.fillStyle = '#4e342e'; c.font = '12px Roboto, system-ui, sans-serif';
+            const f = P([0, -b.d / 2, b.h / 2]);
+            c.fillText('front', f[0] - 14, f[1] + 4);
+            INIT_CORNERS.forEach(([j], m) => {
+                const [x, y] = P(boxCorner(j));
+                c.save();
+                if (!tracking && m === i) {
+                    c.strokeStyle = css.getPropertyValue('--primary') || '#1a73e8';
+                    c.lineWidth = 3; c.beginPath(); c.arc(x, y, 11, 0, 2 * Math.PI); c.stroke();
+                }
+                c.fillStyle = tracking || m < i ? '#2e7d32' : '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1.5;
+                c.beginPath(); c.arc(x, y, 6, 0, 2 * Math.PI); c.fill(); c.stroke();
+                c.fillStyle = ink; c.font = '600 12px Roboto, system-ui, sans-serif';
+                c.fillText(String(m + 1), x + (j === 4 || j === 0 ? -16 : 10), y + (j < 4 ? 14 : -6));
+                c.restore();
+            });
+            c.fillStyle = ink; c.font = '11px Roboto, system-ui, sans-serif';
+            c.fillText(`${(b.w * 100).toFixed(0)} × ${(b.h * 100).toFixed(0)} × ${(b.d * 100).toFixed(0)} cm (w × h × d)`, 8, 14);
+        }
+
+        async function startCamera() {
+            $('camStart').disabled = true;
+            $('camErr').className = 'info';
+            $('camErr').textContent = 'Asking for camera access…';
+            let src;
+            try { src = await openSource(); }
+            catch (e) { $('camErr').className = ''; $('camErr').textContent = cameraErrorText(e); $('camStart').disabled = false; return; }
+            if (document.hidden) { src.stop(); $('camStart').disabled = false; $('camErr').textContent = ''; return; }
+            $('camErr').textContent = '';
+            live.wasPlaying = playing;
+            pause();
+            for (const id of ['playBar', 'cueBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = true;
+            $('liveSection').hidden = false;
+            writeBoxModel();
+            live.on = true; live.src = src; live.lastStamp = -1; live.srcW = 0;
+            setupSize();
+            liveTick();
+        }
+        function stopCamera(msg = '') {
+            if (!live.on) return;
+            live.on = false;
+            cancelAnimationFrame(live.raf);
+            live.src.stop(); live.src = null;
+            if (live.tracker) { live.tracker.delete(); live.tracker = null; }
+            for (const id of ['playBar', 'cueBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = false;
+            $('liveSection').hidden = true;
+            $('camStart').disabled = false;
+            $('camErr').className = 'info';
+            $('camErr').textContent = msg;
+            if (live.wasPlaying) play();
+        }
+
+        $('camStart').onclick = startCamera;
+        $('camStop').onclick = () => stopCamera();
+        $('liveReinit').onclick = () => { beginInit(''); drawLive(); };
+        $('liveUndo').onclick = () => {
+            live.clicks.pop();
+            if (!live.clicks.length) live.frozen = false;
+            updateInitUi(); drawLive();
+        };
+        $('liveFov').addEventListener('change', () => { if (live.on) { setupCamera('Field of view changed: click the corners again.'); drawLive(); } });
+        for (const id of ['boxW', 'boxH', 'boxD'])
+            $(id).addEventListener('change', () => { if (live.on) { writeBoxModel(); beginInit('Box size changed: click the corners again.'); drawLive(); } });
+        $('liveView').addEventListener('click', (e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            addClick((e.clientX - r.left) * live.W / r.width, (e.clientY - r.top) * live.H / r.height);
+        });
+        for (const id of ['liveShowModel', 'liveShowMe', 'liveShowKlt', 'liveShowAxes', 'liveShowAr'])
+            $(id).addEventListener('change', () => { if (live.on) drawLive(); });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && live.on) stopCamera('The camera was stopped because the page was hidden. Click Use camera to start again.');
+        });
+        window.addEventListener('pagehide', () => stopCamera());
+
+        enforceCues();
+        restart();
+        for (const b of ['play', 'step', 'restart']) $(b).disabled = false;
+        $('camStart').disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        else play();
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Toy car tracking (RGB-D) - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Model-based tracking of the rendered toy car sequence: edges + KLT corners + dense depth, checked against the true pose.
+// Serve the project folder over http (e.g. npx http-server) and open car_rgbd_tracking/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/car/';
+const status = document.getElementById('status');
+const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
+const json = async (url) => (await fetch(url)).json();
+
+// 1. Load ViSP compiled to WebAssembly, the sequence description (cameras, initial pose...) and the true poses
+const V = await createViSP();
+const man = await json(DATA + 'manifest.json');
+const gt = (await json(DATA + 'gt_poses.json')).cMo;
+const C = man.color, D = man.depth, W = C.width, H = C.height;
+
+// 2. Copy the CAD model (car.cao + the wheel it loads 4 times) and the tracker settings into the WebAssembly file system
+V.FS.mkdirTree('/car/car_parts');
+for (const f of ['car.cao', 'car_parts/wheel.cao', 'car.xml', 'car_depth.xml'])
+  V.FS.writeFile('/car/' + f, new Uint8Array(await (await fetch(DATA + 'model/' + f)).arrayBuffer()));
+
+// 3. Load all frames: colour JPEG + depth (zlib-compressed raw uint16, 320x240, 1 unit = 1 mm)
+const pad = (i) => String(i).padStart(4, '0');
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  const bmp = await createImageBitmap(await (await fetch(`${DATA}color/${pad(i)}.jpg`)).blob());
+  const zipped = (await fetch(`${DATA}depth/${pad(i)}.bin.zlib`)).body;
+  const depth = new Uint16Array(await new Response(zipped.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  frames.push({ bmp, depth });
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// 4. Create the tracker: edges + KLT on the colour image, dense depth on the depth image (same camera, half resolution)
+function createTracker() {
+  const t = new V.MbtTracker();
+  t.setTrackerType(true, true, false, true);           // edge, klt, depthNormal, depthDense
+  t.loadConfigXml('/car/car.xml', '/car/car_depth.xml');
+  t.setCamera(C.fx, C.fy, C.cx, C.cy);
+  t.setDepthCamera(D.fx, D.fy, D.cx, D.cy, D.width, D.height);
+  t.setDepthMcolor(man.depth_M_color.flat());           // identity: colour and depth come from the same camera
+  t.loadModel('/car/car.cao');
+  return t;
+}
+const rgbaOf = (bmp) => { ctx.drawImage(bmp, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+
+// 5. Start from the known initial pose on frame 0 (a fresh tracker each loop)
+let tracker = createTracker();
+const init = () => { tracker.delete(); tracker = createTracker(); tracker.initFromPose(rgbaOf(frames[0].bmp), W, H, man.init_cMo.flat()); };
+init();
+status.textContent = 'Tracking…';
+
+// 6. Track each frame, draw the image and the projected model, and compare the pose with the ground truth
+let i = 0;
+function loop() {
+  const f = frames[i];
+  const rgba = rgbaOf(f.bmp);                                // the binding converts RGBA to grey itself
+  const t0 = performance.now();
+  if (!tracker.trackRGBD(rgba, W, H, f.depth, D.width, D.height, D.scale_to_m)) console.warn(tracker.getLastError());
+  const ms = performance.now() - t0;
+
+  const P = tracker.getPose(), G = gt[i];                    // 4x4 row-major, metres
+  const mm = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+
+  const { lines } = tracker.getModelForDisplay(W, H, false); // [x1, y1, x2, y2, ...] in pixels
+  ctx.strokeStyle = '#00e676';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k < lines.length; k += 4) { ctx.moveTo(lines[k], lines[k + 1]); ctx.lineTo(lines[k + 2], lines[k + 3]); }
+  ctx.stroke();
+  ctx.fillStyle = '#b9f6ca';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${frames.length}  off by ${mm.toFixed(1)} mm  ${ms.toFixed(1)} ms`, 12, 24);
+
+  // 7. Next frame; at the end start again from the initial pose
+  i = (i + 1) % frames.length;
+  if (i === 0) init();
+  setTimeout(loop, 33);                                       // about 30 frames per second
+}
+loop();
+</script>
+</body>
+</html>

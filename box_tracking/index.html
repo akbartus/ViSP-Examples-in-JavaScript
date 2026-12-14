@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Box tracking with automatic start - ViSP JavaScript</title>
+    <meta name="description" content="ViSP keypoint detection (vpKeyPoint, ORB) finds a textured box and its pose with no click and no marker, hands the pose to the model-based tracker (vpMbGenericTracker) and detects the box again whenever tracking is lost.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .sep { width: 1px; align-self: stretch; background: var(--outline); margin: 0 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar input[type=number] { width: 64px; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #000; }
+        #matchView { width: 100%; max-width: 960px; display: block; background: #000; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .fsm { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 2px 0 8px; }
+        .fsm span.st { font-size: 12.5px; font-weight: 500; padding: 3px 10px; border-radius: 8px; border: 1px solid var(--outline);
+            color: var(--on-surface-variant); background: var(--surface-container); transition: background .1s; }
+        .fsm span.arrow { color: var(--on-surface-variant); font-size: 13px; }
+        .fsm span.st.on.detecting { background: #f9ab00; border-color: #f9ab00; color: #000; }
+        .fsm span.st.on.tracking { background: #1e8e3e; border-color: #1e8e3e; color: #fff; }
+        .fsm span.st.on.lost { background: #d93025; border-color: #d93025; color: #fff; }
+        #timeline { width: 100%; height: 28px; display: block; border-radius: 6px; box-shadow: none; margin-top: 4px; }
+        #accSpark { width: 100%; height: 64px; display: block; border-radius: 8px; box-shadow: none; margin-top: 6px; }
+        .cbar-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--on-surface-variant); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.sq { border-radius: 2px; }
+        #err { color: var(--error); font-size: 13px; }
+        #camErr { font-size: 13px; color: var(--error); }
+        #camErr.info { color: var(--on-surface-variant); }
+        .small { font-size: 12.5px; color: var(--on-surface-variant); margin: 6px 0 0; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+
+<body>
+    <h1>Box tracking with automatic start</h1>
+    <p class="lead">No clicks and no markers: ViSP recognises a printed box by its keypoints, computes its pose, hands that
+        pose to the model-based tracker, and when tracking is lost it simply detects the box again. The sample sequence
+        is rendered, so the true pose of every frame is known and the page measures the error.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works, as in ViSP's <em>tutorial-detection-object</em>. <b>Learning</b> (once, at start-up): in five
+        reference images of the box, taken from known poses, ViSP finds ORB keypoints (small corner-like patterns, each
+        described by a 256-bit binary code). With the CAD model placed at the known pose, each keypoint that falls on a
+        visible face gets its 3D position on the box. <b>Detection</b>: in a new image ViSP finds ORB keypoints again,
+        matches their codes against the learned ones (brute-force Hamming distance, keeping only clear matches), and
+        computes the pose from these 2D–3D pairs with RANSAC, which ignores the wrong matches (outliers).
+        <b>Tracking</b>: the detected pose starts the model-based tracker (moving edges + KLT corners), which is much
+        faster and steadier from frame to frame. When its projection error goes above a threshold, or the box leaves
+        the image, the state becomes <em>lost</em> and the next frame goes back to detection.</p>
+
+    <div class="toolbar" id="modeBar">
+        <button id="camStart" disabled>Use camera</button>
+        <span class="hint">Print the box (<a href="../data/box/printable_box.pdf">printable_box.pdf</a>, 2 sheets), fold
+            and glue it, and track it live with your webcam.</span>
+        <span id="camErr" role="status"></span>
+    </div>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="15">15 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+    </div>
+
+    <div class="toolbar" id="liveBar" hidden>
+        <button id="camStop">Stop camera</button>
+        <label title="Horizontal angle of view of your camera; it sets the intrinsics">Camera field of view
+            <input type="number" id="liveFov" min="20" max="150" step="0.5" value="60"> ° horizontal</label>
+        <span class="hint" id="liveIntr">–</span>
+    </div>
+
+    <div class="toolbar" id="setBar">
+        <span class="group">Settings</span>
+        <label title="Tracking counts as lost when ViSP's projection error is above this">Lost above
+            <input type="number" id="lostDeg" min="5" max="60" step="1" value="30"> °</label>
+        <label title="A detection needs at least this many RANSAC inliers">Min. inliers
+            <input type="number" id="minInl" min="6" max="200" step="1" value="15"></label>
+        <label title="Lowe's ratio test: keep a match only if the best code distance is below this fraction of the second best">Match ratio
+            <input type="number" id="ratio" min="0.5" max="0.95" step="0.05" value="0.8"></label>
+        <span class="hint">Changes restart from frame 1.</span>
+    </div>
+
+    <div class="toolbar" id="showBar">
+        <span class="group">Show</span>
+        <label><input type="checkbox" id="showModel" checked> Model</label>
+        <label><input type="checkbox" id="showKp"> All keypoints</label>
+        <label><input type="checkbox" id="showMatch" checked> Matches</label>
+        <label><input type="checkbox" id="showMe"> Moving edges</label>
+        <label><input type="checkbox" id="showKlt"> KLT points</label>
+        <label><input type="checkbox" id="showAxes"> Object axes</label>
+        <label><input type="checkbox" id="showAr" checked> AR object</label>
+        <label><input type="checkbox" id="showGt"> Ground truth</label>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="line" style="background:#00e676"></i>model (tracked)</span>
+                <span><i class="line" style="background:#ffab00"></i>model (just detected)</span>
+                <span><i class="line" style="background:#ff5252"></i>model (lost)</span>
+                <span><i class="line" style="background:#ff40c0"></i>true pose</span>
+                <span><i style="background:#00e5ff"></i>match, RANSAC inlier</span>
+                <span><i style="background:#ff1744"></i>match, outlier</span>
+                <span><i class="sq" style="background:#9e9e9e"></i>ORB keypoint</span>
+                <span><i class="sq" style="background:#00e000"></i>edge site</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>State</h3>
+                <div class="fsm" aria-label="State machine">
+                    <span class="st detecting" id="fsmD">DETECTING</span><span class="arrow">→</span>
+                    <span class="st tracking" id="fsmT">TRACKING</span><span class="arrow">→</span>
+                    <span class="st lost" id="fsmL">LOST</span><span class="arrow">→ detect again</span>
+                </div>
+                <canvas id="timeline" width="600" height="56" aria-label="State of every frame of the sequence"></canvas>
+                <div class="cbar-labels"><span id="tlLabel">state per frame (amber detecting, green tracking, red lost)</span></div>
+                <dl class="readout" style="margin-top:8px">
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>Automatic (re)starts</dt><dd id="rStarts">–</dd>
+                    <dt>Projection error</dt><dd id="rErr">–</dd>
+                </dl>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Detection (vpKeyPoint, ORB)</h3>
+                <dl class="readout">
+                    <dt>Learned keypoints</dt><dd id="rLearn">–</dd>
+                    <dt>Keypoints in image</dt><dd id="rKp">–</dd>
+                    <dt>Matches / inliers</dt><dd id="rMatch">–</dd>
+                    <dt>Detection time</dt><dd id="rDetMs">–</dd>
+                    <dt title="ORB detection, ORB description, Hamming matching, RANSAC pose">Steps (ms)</dt><dd id="rDetSplit">–</dd>
+                    <dt>Mean detection time</dt><dd id="rDetAvg">–</dd>
+                </dl>
+            </div>
+            <div class="card">
+                <h3>Tracking (vpMbGenericTracker)</h3>
+                <dl class="readout">
+                    <dt>Tracking time</dt><dd id="rMs">–</dd>
+                    <dt>Mean tracking time</dt><dd id="rMsAvg">–</dd>
+                    <dt>Features</dt><dd id="rFeat">–</dd>
+                    <dt>Distance (mm)</dt><dd id="rD">–</dd>
+                </dl>
+            </div>
+            <div class="card" id="accCard">
+                <h3>Accuracy (vs ground truth)</h3>
+                <dl class="readout">
+                    <dt>Position error</dt><dd id="aT">–</dd>
+                    <dt>Rotation error</dt><dd id="aR">–</dd>
+                    <dt>Mean (this loop)</dt><dd id="aMean">–</dd>
+                    <dt>Max (this loop)</dt><dd id="aMax">–</dd>
+                </dl>
+                <canvas id="accSpark" width="600" height="128" aria-label="Position and rotation error over the last frames"></canvas>
+                <div class="cbar-labels"><span>bars: position (0–20 mm)</span><span>line: rotation (0–10°)</span></div>
+            </div>
+        </div>
+    </div>
+
+    <figure>
+        <canvas id="matchView" width="960" height="430"></canvas>
+        <figcaption>Keypoint matching. Top: the five reference views used for learning, with their learned keypoints
+            (grey). Bottom: the current image. Lines join each match of the last detection to the reference keypoint it
+            matched: cyan for RANSAC inliers, red for outliers. While tracking, no detection runs, so the last one stays
+            on screen, dimmed.</figcaption>
+    </figure>
+
+    <p>Why both? Detection works on any single image and needs no starting pose, but it is slower, and its pose jitters
+        a little from frame to frame because each image gives a slightly different set of keypoints. The tracker needs a
+        starting pose but then follows the box smoothly and quickly with the box edges and corners. A detection is
+        accepted only if it has enough RANSAC inliers and the tracker, started from it, fits the edges of the same
+        image (projection error under the threshold).</p>
+
+    <p>In the sample, the camera swings away from the box at about 5.5 s: the tracker is lost, detection finds nothing
+        while the box is out of view, and as soon as the box is back it is detected and tracking starts again. During
+        the fast swing back the tracker may be lost once or twice more, and each time detection restarts it on the next
+        frame.</p>
+
+    <p class="credits">Sample data: rendered by this repository's own script
+        (<code>tools/asset_generators/box_gen.py</code>): own geometry and software renderer, procedural wooden table
+        and procedural abstract box artwork (no text, brands or logos); no third-party images, textures or models.
+        GPL-3.0-or-later, see <code>data/box/README.md</code>. The printable box (<code>data/box/printable_box.pdf</code>)
+        carries the same artwork.</p>
+    <p class="credits">Detection and tracking: ViSP's <code>vpKeyPoint</code> and <code>vpMbGenericTracker</code> (Inria,
+        GPL-2.0-or-later) with OpenCV's ORB keypoints and brute-force matcher (OpenCV features2d, Apache-2.0), compiled to
+        WebAssembly (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their
+        licences).</p>
+    <p class="credits">Method references: E. Rublee, V. Rabaud, K. Konolige, G. Bradski, "ORB: an efficient alternative
+        to SIFT or SURF", ICCV 2011. M.A. Fischler, R.C. Bolles, "Random sample consensus", Communications of the ACM,
+        1981. A.I. Comport, E. Marchand, M. Pressigout, F. Chaumette, "Real-time markerless tracking for augmented
+        reality: the virtual visual servoing framework", IEEE TVCG, 2006.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters } from '../visp/camera.js';
+        import { drawFrame } from '../visp/draw.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/box/';
+        const params = new URLSearchParams(location.search);
+        const SIMCAM = params.get('simcam') === '1';
+
+        // ---------- 1. load ViSP, the sequence and the reference views ----------
+        const V = await createViSP();
+        status.textContent = 'Loading box sequence…';
+        const man = await (await fetch(DATA + 'manifest.json')).json();
+        const gt = (await (await fetch(DATA + man.gt_poses)).json()).cMo;
+        const C = man.color, N = man.frames;
+        const SW = C.width, SH = C.height;
+        const getBytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+        V.FS.mkdirTree('/box');
+        for (const f of [man.model.cao, man.model.config_color])
+            V.FS.writeFile('/box/' + f, await getBytes(DATA + man.model.dir + '/' + f));
+        const [LX, LY, LZ] = man.model.size_m;
+
+        const loadImg = (src) => new Promise((ok, fail) => {
+            const img = new Image();
+            img.onload = () => ok(img);
+            img.onerror = () => fail(new Error('cannot load ' + src));
+            img.src = src;
+        });
+        const pad = (i) => String(i).padStart(4, '0');
+        const frames = new Array(N);
+        let loaded = 0;
+        const refImgs = await Promise.all(man.reference.map((r) => loadImg(DATA + r.image)));
+        await Promise.all(Array.from({ length: N }, async (_, i) => {
+            frames[i] = await loadImg(`${DATA}${C.dir}/${pad(i)}.${C.ext}`);
+            status.textContent = `Loading box sequence… ${++loaded}/${N}`;
+        }));
+        const scratch = new OffscreenCanvas(SW, SH).getContext('2d', { willReadFrequently: true });
+        const rgbaOf = (img, w = SW, h = SH) => { scratch.canvas.width = w; scratch.canvas.height = h; scratch.drawImage(img, 0, 0, w, h); return scratch.getImageData(0, 0, w, h).data; };
+
+        // ---------- 2. learning: ORB keypoints of the reference views on the visible model faces ----------
+        status.textContent = 'Learning the box keypoints…';
+        const kp = new V.KeypointDetector();
+        let learnMs = 0;
+        const refKps = [];
+        function learn() {
+            kp.reset();
+            kp.setMatchingRatio(+$('ratio').value);
+            kp.setRansac(1000, 0.005, 50, Math.max(6, +$("minInl").value));
+            learnMs = 0;
+            man.reference.forEach((r, k) => {
+                const res = kp.learn(rgbaOf(refImgs[k]), SW, SH, r.cMo.flat(), [C.fx, C.fy, C.cx, C.cy], '/box/' + man.model.cao);
+                if (!res.ok) throw new Error(`learning ${r.image}: ${res.error}`);
+                learnMs += res.ms;
+                refKps[k] = kp.getReferenceKeypoints(k);
+            });
+            $('rLearn').textContent = `${kp.getNbReferencePoints()} in ${man.reference.length} views (${learnMs.toFixed(0)} ms)`;
+        }
+        learn();
+
+        // ---------- 3. the detect -> track -> lost -> detect engine (sample and live camera) ----------
+        // src = { W, H, cam: [px, py, u0, v0] }
+        const S = { DET: 'DETECTING', TRK: 'TRACKING', LOST: 'LOST' };
+        const eng = { tracker: null, gtTracker: null, state: S.DET, src: null, det: null, detFrame: -1, starts: 0,
+            detMs: [], trkMs: [], lastMs: NaN, err: NaN, justDetected: false, msg: '', log: [] };
+        window.__box = eng;
+        function newTracker(cam, edge = true, klt = true) {
+            const t = new V.MbtTracker();
+            const ok = (r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
+            ok(t.setTrackerType(edge, klt, false, false), 'setTrackerType');
+            ok(t.loadConfigXml('/box/' + man.model.config_color, ''), 'loadConfigXml');
+            t.setCamera(...cam);
+            ok(t.loadModel('/box/' + man.model.cao), 'loadModel');
+            return t;
+        }
+        function engineReset(src) {
+            if (eng.tracker) eng.tracker.delete();
+            eng.src = src;
+            eng.tracker = newTracker(src.cam);
+            kp.setCamera(...src.cam);
+            Object.assign(eng, { state: S.DET, det: null, detFrame: -1, starts: 0, detMs: [], trkMs: [], lastMs: NaN,
+                err: NaN, justDetected: false, msg: '', log: [] });
+        }
+        // one image through the state machine; returns the state shown for this image
+        function engineStep(rgba, i) {
+            const { W, H } = eng.src, lostDeg = +$('lostDeg').value, minInl = +$('minInl').value;
+            eng.justDetected = false;
+            eng.msg = '';
+            if (eng.state === S.TRK) {
+                const t0 = performance.now();
+                const ok = eng.tracker.track(rgba, W, H);
+                eng.lastMs = performance.now() - t0;
+                eng.trkMs.push(eng.lastMs);
+                eng.err = eng.tracker.getProjectionError();
+                const M = eng.tracker.getPose();
+                const sane = M.every(Number.isFinite) && M[11] > 0.03 && M[11] < 5;
+                if (!ok || !sane || !(eng.err < lostDeg)) {
+                    eng.state = S.LOST;
+                    eng.msg = ok ? `projection error ${eng.err.toFixed(1)}° > ${lostDeg}°` : eng.tracker.getLastError();
+                    eng.log.push({ frame: i, event: 'lost', why: eng.msg });
+                }
+                return eng.state;
+            }
+            // DETECTING (or LOST on the previous image): run the detector on this image
+            const d = kp.detect(rgba, W, H);
+            eng.det = { ...d, frame: i, match: kp.getMatchesForDisplay() };
+            eng.detFrame = i;
+            eng.detMs.push(d.ms);
+            eng.err = NaN;
+            eng.state = S.DET;
+            if (d.ok && d.nbInliers >= minInl) {
+                // accept if the tracker started from the detected pose fits this image's edges
+                const t0 = performance.now();
+                const ok = eng.tracker.initFromPose(rgba, W, H, d.cMo) && eng.tracker.track(rgba, W, H);
+                eng.lastMs = performance.now() - t0;
+                eng.err = ok ? eng.tracker.getProjectionError() : NaN;
+                if (ok && eng.err < lostDeg) {
+                    eng.state = S.TRK;
+                    eng.justDetected = true;
+                    eng.starts++;
+                    eng.log.push({ frame: i, event: 'detected', inliers: d.nbInliers, matches: d.nbMatches, ms: +d.ms.toFixed(1) });
+                } else eng.msg = `detection rejected: ${ok ? `edges do not fit (${eng.err.toFixed(1)}°)` : eng.tracker.getLastError()}`;
+            } else eng.msg = d.nbMatches ? `${d.nbInliers} inliers of ${d.nbMatches} matches: not enough` : 'no match';
+            return eng.state;
+        }
+
+        // ---------- 4. sample playback ----------
+        let frame = -1, playing = false, timer = 0, lastTick = 0;
+        let states = new Array(N).fill(null), accHistory = [], acc = null;
+        const newAcc = () => ({ n: 0, sumT: 0, maxT: 0, sumR: 0, maxR: 0 });
+        const stats = { loops: [] };
+        window.__boxStats = stats;
+        function poseErr(P, G) {
+            const dt = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+            let tr = 0;
+            for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) tr += P[r * 4 + k] * G[r][k];
+            return [dt, vpMath.deg(Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))))];
+        }
+        const sampleSrc = { W: SW, H: SH, cam: [C.fx, C.fy, C.cx, C.cy] };
+        function restart() {
+            $('err').textContent = '';
+            try { engineReset(sampleSrc); }
+            catch (e) { $('err').textContent = 'Set-up failed: ' + e.message; console.error(e); return; }
+            frame = -1;
+            states = new Array(N).fill(null);
+            accHistory = [];
+            acc = newAcc();
+            step();
+        }
+        function step() {
+            let next = frame + 1;
+            if (next >= N) {
+                if (!$('loop').checked) { pause(); return; }
+                const L = { starts: eng.starts, log: eng.log, meanT: acc.n ? +(acc.sumT / acc.n).toFixed(2) : NaN,
+                    maxT: +acc.maxT.toFixed(2), tracked: acc.n,
+                    detMs: +(eng.detMs.reduce((a, b) => a + b, 0) / Math.max(1, eng.detMs.length)).toFixed(1),
+                    trkMs: +(eng.trkMs.reduce((a, b) => a + b, 0) / Math.max(1, eng.trkMs.length)).toFixed(1) };
+                stats.loops.push(L);
+                engineReset(sampleSrc);         // a new loop starts again with detection
+                states = new Array(N).fill(null);
+                acc = newAcc();
+                next = 0;
+            }
+            const rgba = rgbaOf(frames[next]);
+            frame = next;
+            const st = engineStep(rgba, frame);
+            states[frame] = st;
+            let dt = NaN, dr = NaN;
+            if (st === S.TRK) {
+                [dt, dr] = poseErr(eng.tracker.getPose(), gt[frame]);
+                acc.n++; acc.sumT += dt; acc.sumR += dr;
+                acc.maxT = Math.max(acc.maxT, dt); acc.maxR = Math.max(acc.maxR, dr);
+            }
+            accHistory.push([dt, dr]);
+            if (accHistory.length > 60) accHistory.shift();
+            render(frames[frame], rgba, { dt, dr });
+            if (frame === N - 1 && !$('loop').checked) pause();
+        }
+
+        // ---------- 5. drawing ----------
+        const ctx = $('view').getContext('2d');
+        const mctx = $('matchView').getContext('2d');
+        const tctx = $('timeline').getContext('2d');
+        const actx = $('accSpark').getContext('2d');
+        const ME_COLORS = ['#00e000', '#ff9800', '#ffd400', '#ff1744', '#e040fb', '#9e9e9e'];
+        const STATE_COLOR = { [S.DET]: '#f9ab00', [S.TRK]: '#1e8e3e', [S.LOST]: '#d93025' };
+        let lastView = null;
+
+        function strokeLines(c, L, color, width, dash = []) {
+            c.save();
+            c.strokeStyle = color; c.lineWidth = width; c.lineCap = 'round'; c.setLineDash(dash);
+            c.beginPath();
+            for (let k = 0; k < L.length; k += 4) { c.moveTo(L[k], L[k + 1]); c.lineTo(L[k + 2], L[k + 3]); }
+            c.stroke();
+            c.restore();
+        }
+        function gtLines(i, rgba) {
+            if (!eng.gtTracker) eng.gtTracker = newTracker(sampleSrc.cam, true, false);
+            eng.gtTracker.initFromPose(rgba, SW, SH, gt[i].flat());
+            return eng.gtTracker.getModelForDisplay(SW, SH, false).lines;
+        }
+
+        function render(img, rgba, extra, redraw = false) {
+            if (redraw) ({ img, rgba, extra } = lastView); else lastView = { img, rgba, extra };
+            const { W, H, cam } = eng.src;
+            const k = new vpCameraParameters(...cam);
+            const st = eng.state, live = eng.src !== sampleSrc;
+            ctx.drawImage(img, 0, 0, W, H);
+            const d = eng.det, detNow = d && d.frame === (live ? eng.liveN : frame) && (st !== S.TRK || eng.justDetected);
+            if (detNow && $('showKp').checked) {
+                const K = d.match.keypoints;
+                ctx.fillStyle = 'rgba(200,200,200,.8)';
+                for (let q = 0; q < K.length; q += 2) ctx.fillRect(K[q] - 1, K[q + 1] - 1, 2.5, 2.5);
+            }
+            if (detNow && $('showMatch').checked) {
+                const Q = d.match.query, I = d.match.inlier;
+                for (let q = 0; q < I.length; q++) {
+                    ctx.strokeStyle = I[q] ? '#00e5ff' : 'rgba(255,23,68,.85)';
+                    ctx.lineWidth = I[q] ? 1.6 : 1;
+                    ctx.beginPath(); ctx.arc(Q[2 * q], Q[2 * q + 1], I[q] ? 3.5 : 2.5, 0, 2 * Math.PI); ctx.stroke();
+                }
+            }
+            const hasPose = st === S.TRK || st === S.LOST;
+            if (!live && $('showGt').checked) strokeLines(ctx, gtLines(frame, rgba), '#ff40c0', 1.5, [4, 4]);
+            if (hasPose) {
+                const t = eng.tracker, cMo = vpHomogeneousMatrix.fromArray(t.getPose());
+                const feats = t.getFeaturesForDisplay();
+                if ($('showModel').checked)
+                    strokeLines(ctx, t.getModelForDisplay(W, H, false).lines, st === S.LOST ? '#ff5252' : eng.justDetected ? '#ffab00' : '#00e676', 2);
+                if ($('showMe').checked) {
+                    const E = feats.edges;
+                    for (let q = 0; q < E.length; q += 3) { ctx.fillStyle = ME_COLORS[Math.min(E[q + 2], 5)]; ctx.fillRect(E[q] - 1.5, E[q + 1] - 1.5, 3, 3); }
+                }
+                if ($('showKlt').checked) {
+                    const K = feats.klt;
+                    ctx.save(); ctx.strokeStyle = '#00d8ff'; ctx.lineWidth = 1.2; ctx.beginPath();
+                    for (let q = 0; q < K.length; q += 3) { const x = K[q], y = K[q + 1]; ctx.moveTo(x - 3, y); ctx.lineTo(x + 3, y); ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3); }
+                    ctx.stroke(); ctx.restore();
+                }
+                if (st === S.TRK) {
+                    if ($('showAxes').checked) drawFrame(ctx, cMo, k, 0.04, 2);
+                    if ($('showAr').checked) drawGem(ctx, cMo, cam, live ? eng.liveN : frame);
+                }
+                const n = t.getNbFeatures();
+                let kept = 0;
+                for (let q = 2; q < feats.edges.length; q += 3) if (feats.edges[q] === 0) kept++;
+                $('rFeat').textContent = `${kept}/${n.edge} edges, ${n.klt} KLT`;
+                const tr = cMo.getTranslationVector();
+                $('rD').textContent = (Math.hypot(tr[0], tr[1], tr[2]) * 1000).toFixed(0);
+            } else { $('rFeat').textContent = '–'; $('rD').textContent = '–'; }
+
+            // banner
+            const fno = live ? '' : `frame ${frame + 1}/${N}   `;
+            let banner = st === S.TRK ? (eng.justDetected ? `DETECTED → TRACKING   ${eng.det.nbInliers} inliers` : `TRACKING   error ${eng.err.toFixed(1)}°`)
+                : st === S.LOST ? `LOST: ${eng.msg}` : `DETECTING   ${eng.msg}`;
+            if (!live && st === S.TRK && Number.isFinite(extra.dt)) banner += `   off by ${extra.dt.toFixed(1)} mm`;
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            const text = fno + banner, tw = Math.min(W - 16, ctx.measureText(text).width + 30);
+            ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(8, 8, tw, 26);
+            ctx.fillStyle = STATE_COLOR[st]; ctx.fillRect(14, 16, 10, 10);
+            ctx.fillStyle = st === S.LOST ? '#ff8a80' : st === S.DET ? '#ffe082' : '#b9f6ca';
+            ctx.fillText(text, 30, 26, W - 46);
+            ctx.restore();
+
+            // state machine + readouts
+            $('fsmD').className = 'st detecting' + (st === S.DET || eng.justDetected ? ' on' : '');
+            $('fsmT').className = 'st tracking' + (st === S.TRK ? ' on' : '');
+            $('fsmL').className = 'st lost' + (st === S.LOST ? ' on' : '');
+            $('rFrame').textContent = live ? `${eng.liveN + 1} (live)` : `${frame + 1} / ${N}`;
+            $('rStarts').textContent = String(eng.starts);
+            $('rErr').textContent = Number.isFinite(eng.err) ? `${eng.err.toFixed(1)}°` : '–';
+            const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
+            if (d) {
+                const fresh = detNow ? '' : ' (last)';
+                $('rKp').textContent = d.nbKeypoints + fresh;
+                $('rMatch').textContent = `${d.nbMatches} / ${d.nbInliers}${fresh}`;
+                $('rDetMs').textContent = `${d.ms.toFixed(1)} ms${fresh}`;
+                $('rDetSplit').textContent = [d.msDetect, d.msExtract, d.msMatch, d.msPose].map((v) => v.toFixed(0)).join(" · ");
+                $('rDetAvg').textContent = `${mean(eng.detMs).toFixed(1)} ms (${eng.detMs.length} runs)`;
+            }
+            const trkNow = st !== S.DET && !eng.justDetected;
+            $('rMs').textContent = trkNow ? `${eng.lastMs.toFixed(1)} ms` : '–';
+            $('rMsAvg').textContent = eng.trkMs.length ? `${mean(eng.trkMs).toFixed(1)} ms (${eng.trkMs.length} frames)` : '–';
+            if (!live) {
+                $('aT').textContent = Number.isFinite(extra.dt) ? `${extra.dt.toFixed(1)} mm` : '– (no pose)';
+                $('aR').textContent = Number.isFinite(extra.dr) ? `${extra.dr.toFixed(2)}°` : '–';
+                $('aMean').textContent = acc.n ? `${(acc.sumT / acc.n).toFixed(1)} mm, ${(acc.sumR / acc.n).toFixed(2)}°` : '–';
+                $('aMax').textContent = acc.n ? `${acc.maxT.toFixed(1)} mm, ${acc.maxR.toFixed(2)}°` : '–';
+                drawAccSpark();
+            }
+            drawTimeline(live);
+            drawMatching(img, detNow);
+        }
+
+        // whole-sequence state strip (sample) or the last 150 frames (live)
+        function drawTimeline(live) {
+            const w = tctx.canvas.width, h = tctx.canvas.height;
+            const css = getComputedStyle(document.documentElement);
+            tctx.clearRect(0, 0, w, h);
+            tctx.fillStyle = css.getPropertyValue('--surface-container');
+            tctx.fillRect(0, 0, w, h);
+            const arr = live ? eng.liveStates : states, n = live ? 150 : N;
+            const bw = w / n;
+            for (let i = 0; i < arr.length; i++) {
+                if (!arr[i]) continue;
+                tctx.fillStyle = STATE_COLOR[arr[i]];
+                tctx.fillRect(i * bw, 6, Math.max(bw, 1) + 0.5, h - 12);
+            }
+            if (!live) {
+                const [o0, o1] = man.box_out_of_view.frames;
+                tctx.fillStyle = css.getPropertyValue('--on-surface-variant');
+                tctx.fillRect(o0 * bw, h - 4, (o1 - o0 + 1) * bw, 4);
+                tctx.fillStyle = css.getPropertyValue('--on-surface');
+                tctx.fillRect(frame * bw + bw / 2 - 1.5, 0, 3, h);
+            }
+        }
+
+        function drawAccSpark() {
+            const w = actx.canvas.width, h = actx.canvas.height, maxMm = 20, maxDeg = 10;
+            const css = getComputedStyle(document.documentElement);
+            actx.clearRect(0, 0, w, h);
+            actx.fillStyle = css.getPropertyValue('--surface-container');
+            actx.fillRect(0, 0, w, h);
+            const y = (v, max) => h - Math.min(v, max) / max * (h - 8) - 4;
+            const bw = w / 60;
+            accHistory.forEach(([dt], i) => {
+                if (!Number.isFinite(dt)) return;
+                actx.fillStyle = dt < 10 ? css.getPropertyValue('--success') : css.getPropertyValue('--error');
+                actx.globalAlpha = i === accHistory.length - 1 ? 1 : 0.55;
+                actx.fillRect(i * bw + 1, y(dt, maxMm), bw - 2, h - y(dt, maxMm));
+            });
+            actx.globalAlpha = 1;
+            actx.strokeStyle = css.getPropertyValue('--on-surface');
+            actx.lineWidth = 3; actx.lineJoin = 'round';
+            actx.beginPath();
+            let pen = false;
+            accHistory.forEach(([, dr], i) => {
+                if (!Number.isFinite(dr)) { pen = false; return; }
+                (pen ? actx.lineTo : actx.moveTo).call(actx, i * bw + bw / 2, y(dr, maxDeg));
+                pen = true;
+            });
+            actx.stroke();
+        }
+
+        // ViSP-style matching image: reference views on top, current image below, lines between matches
+        function drawMatching(img, detNow) {
+            const c = mctx, w = c.canvas.width, nR = refImgs.length;
+            const rw = w / nR, rs = rw / SW, rh = SH * rs;
+            const { W, H } = eng.src;
+            const cs = Math.min((c.canvas.height - rh - 8) / H, w / W), cw = W * cs, ch = H * cs;
+            const cx0 = (w - cw) / 2, cy0 = rh + 8;
+            c.fillStyle = '#111'; c.fillRect(0, 0, w, c.canvas.height);
+            refImgs.forEach((im, r) => {
+                c.drawImage(im, r * rw, 0, rw, rh);
+                c.fillStyle = 'rgba(200,200,200,.75)';
+                const K = refKps[r];
+                for (let q = 0; q < K.length; q += 2) c.fillRect(r * rw + K[q] * rs - 0.75, K[q + 1] * rs - 0.75, 1.5, 1.5);
+                c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(r * rw + 4, 4, 54, 18);
+                c.fillStyle = '#fff'; c.font = '500 12px Roboto, system-ui, sans-serif'; c.fillText(`ref ${r + 1}`, r * rw + 10, 17);
+            });
+            c.drawImage(img, cx0, cy0, cw, ch);
+            const d = eng.det;
+            if (!d) return;
+            c.save();
+            c.globalAlpha = detNow ? 1 : 0.3;
+            const Q = d.match.query, T = d.match.train, R = d.match.ref, I = d.match.inlier;
+            for (const pass of [0, 1]) {           // outliers first, inliers on top
+                for (let q = 0; q < I.length; q++) {
+                    if (I[q] !== pass) continue;
+                    c.strokeStyle = pass ? 'rgba(0,229,255,.75)' : 'rgba(255,23,68,.35)';
+                    c.lineWidth = pass ? 1.2 : 0.8;
+                    c.beginPath();
+                    c.moveTo(R[q] * rw + T[2 * q] * rs, T[2 * q + 1] * rs);
+                    c.lineTo(cx0 + Q[2 * q] * cs, cy0 + Q[2 * q + 1] * cs);
+                    c.stroke();
+                }
+            }
+            c.restore();
+            c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(cx0 + 4, cy0 + 4, 300, 20);
+            c.fillStyle = detNow ? '#fff' : '#aaa'; c.font = '500 12px Roboto, system-ui, sans-serif';
+            c.fillText(detNow ? `current image: ${d.nbMatches} matches, ${d.nbInliers} inliers`
+                : `tracking (last detection: image ${d.frame + 1})`, cx0 + 10, cy0 + 18);
+        }
+
+        // AR object: a gem floating and turning above the top face (object frame, metres, z up)
+        function drawGem(c, cMo, cam, i) {
+            const [px, py, u0, v0] = cam;
+            const a = i * 0.06, R = 0.016, zc = LZ + 0.040 + 0.006 * Math.sin(i * 0.1);
+            const ring = Array.from({ length: 6 }, (_, s) => [R * Math.cos(a + s * Math.PI / 3), R * Math.sin(a + s * Math.PI / 3), zc]);
+            const top = [0, 0, zc + 0.010], bot = [0, 0, zc - 0.024];
+            const faces = [];
+            for (let s = 0; s < 6; s++) {
+                faces.push([top, ring[s], ring[(s + 1) % 6]]);
+                faces.push([bot, ring[(s + 1) % 6], ring[s]]);
+            }
+            const toCam = (P) => cMo.applyToPoint(P);
+            const proj = (Pc) => [u0 + px * Pc[0] / Pc[2], v0 + py * Pc[1] / Pc[2]];
+            const L = [0.3, -0.5, -0.8];
+            const items = [];
+            for (const f of faces) {
+                const q = f.map(toCam);
+                if (q.some((p) => p[2] < 0.02)) return;
+                const e1 = q[1].map((v, j) => v - q[0][j]), e2 = q[2].map((v, j) => v - q[0][j]);
+                const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+                if (n[0] * q[0][0] + n[1] * q[0][1] + n[2] * q[0][2] >= 0) continue;   // back face
+                const nl = Math.hypot(...n);
+                const lam = Math.max(0, -(n[0] * L[0] + n[1] * L[1] + n[2] * L[2]) / nl / Math.hypot(...L));
+                items.push({ z: (q[0][2] + q[1][2] + q[2][2]) / 3, pts: q.map(proj), lam });
+            }
+            // shadow-ish disc on the top face
+            const sh = Array.from({ length: 16 }, (_, s) => toCam([0.012 * Math.cos(s * Math.PI / 8), 0.012 * Math.sin(s * Math.PI / 8), LZ]));
+            c.save();
+            if (sh.every((p) => p[2] > 0.02)) {
+                c.fillStyle = 'rgba(0,0,0,.25)';
+                c.beginPath(); sh.map(proj).forEach((p, s) => (s ? c.lineTo(...p) : c.moveTo(...p))); c.closePath(); c.fill();
+            }
+            items.sort((p, q) => q.z - p.z);
+            for (const it of items) {
+                const g = 0.35 + 0.65 * it.lam;
+                c.fillStyle = `rgb(${Math.round(40 + 120 * g)},${Math.round(120 + 120 * g)},${Math.round(200 + 55 * g)})`;
+                c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 1;
+                c.beginPath(); it.pts.forEach((p, s) => (s ? c.lineTo(...p) : c.moveTo(...p))); c.closePath(); c.fill(); c.stroke();
+            }
+            c.restore();
+        }
+
+        // ---------- 6. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            const fps = +$('fps').value;
+            if (!fps || now - lastTick >= 1000 / fps - 2) { lastTick = now; step(); }
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => restart();
+        $('ratio').addEventListener('change', () => { learn(); if (live.on) liveReset(); else restart(); });
+        for (const id of ['lostDeg', 'minInl'])
+            $(id).addEventListener('change', () => {
+                kp.setRansac(1000, 0.005, 50, Math.max(6, +$("minInl").value));
+                if (live.on) liveReset(); else restart();
+            });
+        for (const id of ['showModel', 'showKp', 'showMatch', 'showMe', 'showKlt', 'showAxes', 'showAr', 'showGt'])
+            $(id).addEventListener('change', () => { if (lastView) render(null, null, null, true); });
+
+        // ---------- 7. live camera: the same engine on webcam images ----------
+        // ?simcam=1 feeds the sample frames through this code path instead of a real camera (for testing).
+        const live = { on: false, src: null, srcW: 0, srcH: 0, W: 0, H: 0, proc: null, raf: 0, lastStamp: -1, wasPlaying: false };
+        window.__live = live;
+        async function openSource() {
+            if (SIMCAM) {
+                let i = 0;
+                return { width: SW, height: SH, stamp: () => i,
+                    draw: (c, w, h) => { c.drawImage(frames[i % N], 0, 0, w, h); i++; }, stop: () => {} };
+            }
+            if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { name: 'NoMediaDevices' });
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+                video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'environment' } } });
+            const video = document.createElement('video');
+            video.muted = true; video.playsInline = true; video.srcObject = stream;
+            await video.play();
+            if (!video.videoWidth) await new Promise((ok) => video.addEventListener('loadedmetadata', ok, { once: true }));
+            return { get width() { return video.videoWidth; }, get height() { return video.videoHeight; },
+                stamp: () => video.currentTime,
+                draw: (c, w, h) => c.drawImage(video, 0, 0, w, h),
+                stop: () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
+        }
+        function cameraErrorText(e) {
+            const n = e?.name || '';
+            if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError')
+                return 'Camera access was not allowed. Allow the camera for this site (usually the camera icon in the address bar), then click Use camera again.';
+            if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError')
+                return 'No camera was found. Connect a webcam (or open this page on a phone) and try again; the sample video keeps working.';
+            if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError')
+                return 'The camera could not start; another app may be using it. Close that app and try again.';
+            if (n === 'NoMediaDevices')
+                return 'This browser does not offer camera access here. Open the page over https (or localhost) in a current browser.';
+            return `The camera could not start (${n || e?.message || 'unknown error'}).`;
+        }
+        // image at most 640 px on the long side; pinhole intrinsics from the horizontal field of view
+        function liveReset() {
+            live.srcW = live.src.width; live.srcH = live.src.height;
+            const s = Math.min(1, 640 / Math.max(live.srcW, live.srcH));
+            live.W = Math.round(live.srcW * s); live.H = Math.round(live.srcH * s);
+            live.proc = new OffscreenCanvas(live.W, live.H).getContext('2d', { willReadFrequently: true });
+            $('view').width = live.W; $('view').height = live.H;
+            const fov = Math.min(150, Math.max(20, +$('liveFov').value || 60));
+            const px = live.W / 2 / Math.tan(vpMath.rad(fov) / 2);
+            engineReset({ W: live.W, H: live.H, cam: [px, px, live.W / 2, live.H / 2] });
+            eng.liveN = -1;
+            eng.liveStates = [];
+            $('liveIntr').textContent = `${live.W} × ${live.H}, px = py = ${px.toFixed(1)}, u0 = ${(live.W / 2).toFixed(1)}, v0 = ${(live.H / 2).toFixed(1)} (no distortion)`;
+        }
+        function liveStep() {
+            const src = live.src;
+            if (!src) return;
+            if (src.width && (src.width !== live.srcW || src.height !== live.srcH)) liveReset();   // e.g. phone rotated
+            const st = src.stamp();
+            if (st === live.lastStamp) return;
+            live.lastStamp = st;
+            src.draw(live.proc, live.W, live.H);
+            const rgba = live.proc.getImageData(0, 0, live.W, live.H).data;
+            eng.liveN++;
+            const s = engineStep(rgba, eng.liveN);
+            eng.liveStates.push(s);
+            if (eng.liveStates.length > 150) eng.liveStates.shift();
+            render(live.proc.canvas, rgba, {});
+        }
+        function liveTick() {
+            if (!live.on) return;
+            live.raf = requestAnimationFrame(liveTick);
+            try { liveStep(); } catch (e) { console.error(e); stopCamera('Live tracking stopped: ' + e.message); }
+        }
+        live.step = liveStep;
+        const SAMPLE_ONLY = ['playBar', 'showGt', 'accCard'];
+        async function startCamera() {
+            $('camStart').disabled = true;
+            $('camErr').className = 'info';
+            $('camErr').textContent = SIMCAM ? '' : 'Asking for camera access…';
+            let src;
+            try { src = await openSource(); }
+            catch (e) { $('camErr').className = ''; $('camErr').textContent = cameraErrorText(e); $('camStart').disabled = false; return; }
+            if (document.hidden) { src.stop(); $('camStart').disabled = false; $('camErr').textContent = ''; return; }
+            $('camErr').textContent = SIMCAM ? 'Simulated camera (?simcam=1): the sample frames go through the live-camera code path.' : '';
+            live.wasPlaying = playing;
+            pause();
+            for (const id of SAMPLE_ONLY) (id === 'showGt' ? $(id).parentElement : $(id)).hidden = true;
+            $('camStart').hidden = true;
+            $('liveBar').hidden = false;
+            $('tlLabel').textContent = 'state of the last 150 camera images';
+            live.on = true; live.src = src; live.lastStamp = -1;
+            liveReset();
+            liveTick();
+        }
+        function stopCamera(msg = '') {
+            if (!live.on) return;
+            live.on = false;
+            cancelAnimationFrame(live.raf);
+            live.src.stop(); live.src = null;
+            for (const id of SAMPLE_ONLY) (id === 'showGt' ? $(id).parentElement : $(id)).hidden = false;
+            $('camStart').hidden = false;
+            $('liveBar').hidden = true;
+            $('tlLabel').textContent = 'state per frame (amber detecting, green tracking, red lost)';
+            $('view').width = SW; $('view').height = SH;
+            $('camStart').disabled = false;
+            $('camErr').className = 'info';
+            $('camErr').textContent = msg;
+            restart();
+            if (live.wasPlaying) play();
+        }
+        $('camStart').onclick = startCamera;
+        $('camStop').onclick = () => stopCamera();
+        $('liveFov').addEventListener('change', () => { if (live.on) liveReset(); });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && live.on) stopCamera('The camera was stopped because the page was hidden. Click Use camera to start again.');
+        });
+        window.addEventListener('pagehide', () => stopCamera());
+        if (SIMCAM) $('liveFov').value = vpMath.deg(2 * Math.atan(SW / 2 / C.fx)).toFixed(2);   // the sample camera's true FOV
+
+        restart();
+        for (const b of ['play', 'step', 'restart', 'camStart']) $(b).disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: run up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +params.get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        else play();
+    </script>
+</body>
+
+</html>

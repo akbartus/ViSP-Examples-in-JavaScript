@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Template tracking - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's template tracker (vpTemplateTracker) in the browser: track an image patch by warping it to fit the pixels (SSD or ZNCC, inverse or forward compositional, homography or affine warp), with an AR overlay.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .sep { width: 1px; align-self: stretch; background: var(--outline); margin: 0 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled), .toolbar label:has(select:disabled) { opacity: .55; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view { width: 640px; max-width: 100%; display: block; background: #000; cursor: crosshair; touch-action: none; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; white-space: nowrap; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        #spark { width: 100%; height: 64px; display: block; border-radius: 8px; box-shadow: none; margin-top: 6px; }
+        .cbar-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--on-surface-variant); }
+        pre.mat { margin: 0; font: 12.5px/1.5 var(--mono); text-align: right; }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        #err { color: var(--error); font-size: 13px; }
+        #msg { color: var(--on-surface-variant); font-size: 13px; margin-top: 6px; }
+        #camMsg { font-size: 13px; color: var(--on-surface-variant); }
+        #camMsg.bad { color: var(--error); }
+    </style>
+</head>
+
+<body>
+    <h1>Template tracking</h1>
+    <p class="lead">ViSP's template tracker follows a patch of image, here a postcard on a desk, by warping a reference
+        copy of the patch until it matches the new image pixel by pixel. Compare the cost functions (SSD, ZNCC), the
+        update rules (inverse and forward compositional) and the warps (homography, affine), drag a rectangle to pick
+        another patch, or track a printed poster with your camera.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>How it works: the template is the patch selected in a reference image, cut into triangles. For each new image the
+        tracker looks for the warp (8 parameters for a homography, 6 for an affine map) that makes the warped patch best
+        match the template, starting from the warp of the previous image. Each iteration is one Gauss-Newton step on the
+        sum of squared differences (SSD) of the grey levels, or on the zero-mean normalised cross-correlation (ZNCC),
+        which ignores a change of brightness and contrast. The <em>inverse compositional</em> update computes the image
+        gradients and the Hessian once, on the template, so each iteration is cheap; the <em>forward compositional</em>
+        one recomputes them on the current image. A coarse-to-fine pyramid helps with larger motions.</p>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="15">15 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+        <span class="sep"></span>
+        <button id="camBtn" class="tonal" disabled>Use camera</button>
+        <a href="../data/tt/printable_poster.pdf" target="_blank" rel="noopener">Printable poster (PDF)</a>
+    </div>
+    <div id="camMsg"></div>
+
+    <div class="toolbar" id="ttBar">
+        <span class="group">Tracker</span>
+        <select id="method" aria-label="Cost function and update rule">
+            <option value="SSD_INVERSE_COMPOSITIONAL" selected>SSD, inverse compositional</option>
+            <option value="SSD_FORWARD_COMPOSITIONAL">SSD, forward compositional</option>
+            <option value="ZNCC_INVERSE_COMPOSITIONAL">ZNCC, inverse compositional</option>
+        </select>
+        <select id="warp" aria-label="Warp">
+            <option value="HOMOGRAPHY" selected>Homography (8 parameters)</option>
+            <option value="AFFINE">Affine (6 parameters)</option>
+        </select>
+        <label>Pyramid levels <select id="levels">
+            <option value="1">1</option>
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+        </select></label>
+        <button id="reinit" class="outlined" disabled>Re-init</button>
+        <span class="hint">Drag a rectangle on the image to track another patch. Changing a setting re-initialises the
+            template on the same patch.</span>
+    </div>
+
+    <div class="toolbar" id="showBar">
+        <span class="group">Show</span>
+        <label><input type="checkbox" id="showQuad" checked> Tracked patch</label>
+        <label><input type="checkbox" id="showTri" checked> Triangles</label>
+        <label><input type="checkbox" id="showGt"> True patch</label>
+        <label>AR overlay <select id="ar">
+            <option value="label" selected>Label</option>
+            <option value="grid">Grid</option>
+            <option value="off">Off</option>
+        </select></label>
+    </div>
+
+    <div class="layout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="line" style="background:#00e676"></i>tracked patch</span>
+                <span><i class="line" style="background:#ffd400"></i>triangles of the template</span>
+                <span><i class="line" style="background:#ff40c0"></i>true patch (sample video)</span>
+                <span><i class="line" style="background:#80d8ff"></i>rectangle being dragged</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Tracking</h3>
+                <dl class="readout">
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>Tracking time</dt><dd id="rMs">–</dd>
+                    <dt>Mean (this loop)</dt><dd id="rMsAvg">–</dd>
+                    <dt>Iterations</dt><dd id="rIt">–</dd>
+                    <dt>Warp parameters</dt><dd id="rNp">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                </dl>
+                <div id="msg"></div>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Accuracy (vs true patch)</h3>
+                <dl class="readout">
+                    <dt>Worst corner error</dt><dd id="aE">–</dd>
+                    <dt>Mean (this loop)</dt><dd id="aMean">–</dd>
+                    <dt>Max (this loop)</dt><dd id="aMax">–</dd>
+                </dl>
+                <canvas id="spark" width="600" height="128" aria-label="Corner error over the last frames"></canvas>
+                <div class="cbar-labels"><span>worst corner error, last 60 frames (0–10 px)</span><span>dashed: 5 px</span></div>
+            </div>
+            <div class="card">
+                <h3>Homography (reference → current pixel)</h3>
+                <pre class="mat" id="rH">–</pre>
+            </div>
+        </div>
+    </div>
+
+    <p>The sample video dims the scene and sweeps a brightness gradient across it in the middle of the sequence. SSD
+        compares grey levels directly, so it shifts the patch by a few pixels to compensate for the light; ZNCC is not
+        fooled. An affine warp keeps parallel lines parallel, so it cannot follow the perspective of a tilted postcard.
+        The forward compositional update gives the same result as the inverse one here, at about three times the cost.
+        ViSP also has ESM (efficient second-order minimisation) variants, which this WebAssembly build does not include.</p>
+
+    <p>Live camera: print the poster (or use any flat, textured object such as a book cover), press "Use camera" and
+        drag a rectangle around it. Avoid plain areas and glare. If the patch drifts away, bring the object back to
+        where it was and press "Re-init", or drag a new rectangle.</p>
+
+    <p class="credits">Sample video and printable poster: rendered by this repository's own script
+        (<code>tools/asset_generators/blob_tt_gen.py</code>): procedural landscape, paper and wooden desk, own software
+        renderer; no third-party images. GPL-3.0-or-later, see <code>data/tt/README.md</code>.</p>
+    <p class="credits">Tracker: ViSP's <code>vpTemplateTracker</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, see <code>wasm/README.md</code> for the bundled components and their licences).</p>
+    <p class="credits">Method reference: S. Baker, I. Matthews, "Lucas-Kanade 20 years on: a unifying framework",
+        International Journal of Computer Vision, 2004.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/tt/';
+        const W = 640, H = 480;
+        const LOST_PX = 5;
+
+        // ---------- 1. load ViSP and the sequence ----------
+        const V = await createViSP();
+        status.textContent = 'Loading postcard sequence…';
+        const man = await (await fetch(DATA + 'manifest.json')).json();
+        const gtH = (await (await fetch(DATA + man.gt_homographies)).json()).H;
+        const C = man.color, N = man.frames;
+        const pad = (i) => String(i).padStart(4, '0');
+        const frames = new Array(N);
+        let loaded = 0;
+        await Promise.all(Array.from({ length: N }, async (_, i) => {
+            const img = new Image();
+            await new Promise((ok, fail) => {
+                img.onload = ok;
+                img.onerror = () => fail(new Error('cannot load ' + img.src));
+                img.src = `${DATA}${C.dir}/${pad(i)}.${C.ext}`;
+            });
+            frames[i] = img;
+            status.textContent = `Loading postcard sequence… ${++loaded}/${N}`;
+        }));
+
+        const scratch = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        function toGray(src) {
+            scratch.drawImage(src, 0, 0, W, H);
+            const d = scratch.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+            for (let k = 0; k < g.length; k++) g[k] = (77 * d[4 * k] + 150 * d[4 * k + 1] + 29 * d[4 * k + 2]) >> 8;
+            return g;
+        }
+
+        // ---------- 2. small 3x3 helpers (row-major arrays of 9) ----------
+        const mul3 = (A, B) => Array.from({ length: 9 }, (_, k) => A[3 * Math.floor(k / 3)] * B[k % 3] +
+            A[3 * Math.floor(k / 3) + 1] * B[3 + k % 3] + A[3 * Math.floor(k / 3) + 2] * B[6 + k % 3]);
+        function inv3(m) {
+            const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = -(d * i - f * g), Cc = d * h - e * g;
+            const det = a * A + b * B + c * Cc;
+            return [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), Cc, -(a * h - b * g), a * e - b * d].map((x) => x / det);
+        }
+        const apply = (M, u, v) => { const w = M[6] * u + M[7] * v + M[8]; return [(M[0] * u + M[1] * v + M[2]) / w, (M[3] * u + M[4] * v + M[5]) / w]; };
+
+        // ---------- 3. the tracker ----------
+        // the template is a quadrilateral [u0,v0, u1,v1, u2,v2, u3,v3] in the reference image; by default the postcard's
+        // own four corners in frame 1, so the tracked outline sits on the card's border
+        const defaultQuad = () => man.postcard.corners_frame0.flat();
+        let tracker = null, quad = defaultQuad();
+        let source = 'video', frame = -1, initFrame = 0, view = null, gray = null;
+        let ms = NaN, iters = 0, loopMs = [], history = [], acc = null, diverged = false;
+        let playing = false, timer = 0, lastTick = 0, msg = '';
+
+        const rectQuad = (r) => [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]];
+        const corners = (q) => q.slice();
+        const triangles = (q) => [q[0], q[1], q[2], q[3], q[4], q[5], q[4], q[5], q[6], q[7], q[0], q[1]];  // two triangles
+
+        function initTemplate() {
+            if (tracker) tracker.delete();
+            tracker = null;
+            const t = new V.TemplateTracker();
+            const ok = (r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
+            try {
+                ok(t.setType($('method').value, $('warp').value), 'setType');
+                t.setSampling(2, 2);                // use every second pixel of the template in each direction
+                t.setLambda(0.001);
+                t.setIterationMax(200);
+                t.setPyramidal(+$('levels').value, 0);   // coarse to fine, down to full resolution
+                ok(t.init(gray, W, H, triangles(quad), false), 'init');
+            } catch (e) { t.delete(); $('err').textContent = 'Template set-up failed: ' + e.message; console.error(e); return false; }
+            $('err').textContent = '';
+            tracker = t;
+            initFrame = frame;
+            ms = NaN; iters = 0; diverged = false; loopMs = []; history = []; acc = newAcc();
+            return true;
+        }
+        const newAcc = () => ({ n: 0, sum: 0, max: 0 });
+
+        function track() {
+            if (!tracker) return;
+            const t0 = performance.now();
+            const ok = tracker.track(gray, W, H);
+            ms = performance.now() - t0;
+            iters = tracker.getNbIteration();
+            diverged = !ok || tracker.getDiverge();
+            if (!ok) $('err').textContent = tracker.getLastError();
+            loopMs.push(ms);
+            if (loopMs.length > 300) loopMs.shift();
+        }
+
+        // corner error against the true homography (sample video only)
+        function gtCorners() {
+            if (source !== 'video') return null;
+            const M = mul3(gtH[frame].flat(), inv3(gtH[initFrame].flat()));
+            const c = corners(quad), out = [];
+            for (let k = 0; k < 8; k += 2) out.push(...apply(M, c[k], c[k + 1]));
+            return out;
+        }
+
+        // ---------- 4. sample sequence ----------
+        function showFrame(i) { frame = i; view = frames[i]; gray = toGray(view); }
+        function restart() {
+            msg = '';
+            quad = defaultQuad();
+            showFrame(0);
+            if (initTemplate()) msg = 'Template: the default patch of frame 1.';
+            render();
+        }
+        function step() {
+            if (source !== 'video') return;
+            let next = frame + 1;
+            if (next >= N) {
+                if (!$('loop').checked) { pause(); return; }
+                restart();                  // the last frame is far from the first: start again from the default patch
+                return;
+            }
+            showFrame(next);
+            track();
+            render();
+            if (frame === N - 1 && !$('loop').checked) pause();
+        }
+
+        // ---------- 5. live camera ----------
+        let stream = null, video = null, crop = null;
+        const camCanvas = new OffscreenCanvas(W, H), camCtx = camCanvas.getContext('2d');
+        function camError(e) {
+            const m = {
+                NotAllowedError: 'Camera permission was denied. Allow camera access for this page (camera icon in the address bar) and press "Use camera" again. The sample video still works.',
+                SecurityError: 'The browser blocked the camera on this page. It needs https or http://localhost.',
+                NotFoundError: 'No camera was found on this device.',
+                OverconstrainedError: 'No camera was found on this device.',
+                NotReadableError: 'The camera is busy (used by another application?). Close it and try again.',
+            }[e && e.name];
+            return m || 'Could not start the camera: ' + (e && e.message || e);
+        }
+        function setCamMsg(text, bad = false) { $('camMsg').textContent = text; $('camMsg').className = bad ? 'bad' : ''; }
+        async function startCamera() {
+            if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+                setCamMsg('The camera needs a secure page: open this demo over https or from http://localhost.', true);
+                return;
+            }
+            $('camBtn').disabled = true;
+            setCamMsg('Asking for camera permission…');
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'environment' } });
+                video = document.createElement('video');
+                video.playsInline = true; video.muted = true; video.srcObject = stream;
+                await video.play();
+            } catch (e) {
+                stopStream();
+                setCamMsg(camError(e), true);
+                $('camBtn').disabled = false;
+                return;
+            }
+            pause();
+            source = 'camera';
+            const vw = video.videoWidth || 640, vh = video.videoHeight || 480, s = Math.max(W / vw, H / vh);
+            crop = { s, vw, vh, dx: (W - vw * s) / 2, dy: (H - vh * s) / 2 };
+            if (tracker) tracker.delete();
+            tracker = null;
+            frame = 0;
+            msg = 'Drag a rectangle around a flat, textured object (for example the printed poster).';
+            setCamMsg(`Camera ${vw}x${vh}.`);
+            $('camBtn').textContent = 'Stop camera';
+            $('camBtn').disabled = false;
+            for (const b of ['step', 'restart']) $(b).disabled = true;
+            $('loop').disabled = $('fps').disabled = $('showGt').disabled = true;
+            play();
+        }
+        function stopStream() {
+            if (stream) stream.getTracks().forEach((t) => t.stop());
+            stream = null; video = null;
+        }
+        function stopCamera() {
+            pause();
+            stopStream();
+            source = 'video';
+            setCamMsg('');
+            $('camBtn').textContent = 'Use camera';
+            for (const b of ['step', 'restart']) $(b).disabled = false;
+            $('loop').disabled = $('fps').disabled = $('showGt').disabled = false;
+            restart();
+        }
+        function cameraStep() {
+            if (!video || video.readyState < 2) return;
+            camCtx.drawImage(video, crop.dx, crop.dy, crop.vw * crop.s, crop.vh * crop.s);
+            view = camCanvas;
+            gray = toGray(camCanvas);
+            frame++;
+            if (!drag) track();
+            render();
+        }
+
+        // ---------- 6. drawing ----------
+        const ctx = $('view').getContext('2d');
+        const sctx = $('spark').getContext('2d');
+        let drag = null;                    // {u0, v0, u1, v1} while the user drags a rectangle
+
+        function poly(P, close = true) {
+            ctx.beginPath();
+            for (let k = 0; k < P.length; k += 2) (k ? ctx.lineTo : ctx.moveTo).call(ctx, P[k], P[k + 1]);
+            if (close) ctx.closePath();
+        }
+        function convex(P) {                 // the tracked quadrilateral must stay convex and not degenerate
+            let sign = 0;
+            for (let k = 0; k < 4; k++) {
+                const [ax, ay] = [P[2 * k], P[2 * k + 1]], [bx, by] = [P[(2 * k + 2) % 8], P[(2 * k + 3) % 8]];
+                const [cx, cy] = [P[(2 * k + 4) % 8], P[(2 * k + 5) % 8]];
+                const z = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+                if (Math.abs(z) < 1) return false;
+                if (sign && Math.sign(z) !== sign) return false;
+                sign = Math.sign(z);
+            }
+            return true;
+        }
+
+        // AR overlay pictures, drawn once in their own canvas, then mapped into the patch with the homography
+        const AR_W = 480, AR_H = 300;
+        const arCanvas = {};
+        for (const kind of ['label', 'grid']) {
+            const c = new OffscreenCanvas(AR_W, AR_H), g = c.getContext('2d');
+            if (kind === 'label') {
+                g.fillStyle = 'rgba(255,255,255,0.0)';
+                g.fillRect(0, 0, AR_W, AR_H);
+                g.fillStyle = 'rgba(20,30,60,0.72)';
+                g.beginPath(); g.roundRect(60, 85, 360, 130, 18); g.fill();
+                g.strokeStyle = '#ffd54f'; g.lineWidth = 5;
+                g.beginPath(); g.roundRect(60, 85, 360, 130, 18); g.stroke();
+                g.fillStyle = '#ffffff'; g.textAlign = 'center';
+                g.font = '700 62px Roboto, system-ui, sans-serif';
+                g.fillText('ViSP', AR_W / 2, 160);
+                g.fillStyle = '#ffd54f';
+                g.font = '500 26px Roboto, system-ui, sans-serif';
+                g.fillText('template tracking', AR_W / 2, 198);
+            } else {
+                g.strokeStyle = 'rgba(0,255,200,0.85)'; g.lineWidth = 3;
+                for (let k = 0; k <= 8; k++) {
+                    g.beginPath(); g.moveTo(k * AR_W / 8, 0); g.lineTo(k * AR_W / 8, AR_H); g.stroke();
+                    g.beginPath(); g.moveTo(0, k * AR_H / 8); g.lineTo(AR_W, k * AR_H / 8); g.stroke();
+                }
+                g.fillStyle = 'rgba(0,255,200,0.25)';
+                for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if ((i + j) % 2) g.fillRect(i * AR_W / 8, j * AR_H / 8, AR_W / 8, AR_H / 8);
+            }
+            arCanvas[kind] = c;
+        }
+        // canvas 2D can only draw affine maps: cut the picture into small triangles, each drawn with its own affine map
+        function drawWarped(img, Hc) {
+            // picture (AR_W x AR_H) -> template quadrilateral in the reference image -> current image
+            const n = 10, Hq = squareToQuad(quad);
+            const P = (i, j) => { const [x, y] = apply(Hq, i / n, j / n); return apply(Hc, x, y); };
+            const S = (i, j) => [i * AR_W / n, j * AR_H / n];
+            for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+                for (const tri of [[[i, j], [i + 1, j], [i + 1, j + 1]], [[i, j], [i + 1, j + 1], [i, j + 1]]]) {
+                    const s = tri.map(([a, b]) => S(a, b)), d = tri.map(([a, b]) => P(a, b));
+                    triangle(img, s, d);
+                }
+            }
+        }
+        // homography (row-major 9) mapping the unit square (0,0),(1,0),(1,1),(0,1) to the quadrilateral q (Heckbert)
+        function squareToQuad(q) {
+            const [x0, y0, x1, y1, x2, y2, x3, y3] = q;
+            const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2;
+            const sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3, den = dx1 * dy2 - dx2 * dy1;
+            const g = (sx * dy2 - dx2 * sy) / den, h = (dx1 * sy - sx * dy1) / den;
+            return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1];
+        }
+        function triangle(img, s, d) {
+            const [[x0, y0], [x1, y1], [x2, y2]] = s, [[u0, v0], [u1, v1], [u2, v2]] = d;
+            const den = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+            if (!den) return;
+            const a = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / den, c = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / den;
+            const b = ((v1 - v0) * (y2 - y0) - (v2 - v0) * (y1 - y0)) / den, dd = ((v2 - v0) * (x1 - x0) - (v1 - v0) * (x2 - x0)) / den;
+            const e = u0 - a * x0 - c * y0, f = v0 - b * x0 - dd * y0;
+            const cx = (u0 + u1 + u2) / 3, cy = (v0 + v1 + v2) / 3, g = (u, v) => [u + (u - cx) * 0.03, v + (v - cy) * 0.03];
+            ctx.save();
+            ctx.beginPath();                // clip slightly enlarged, so neighbouring triangles leave no seam
+            ctx.moveTo(...g(u0, v0)); ctx.lineTo(...g(u1, v1)); ctx.lineTo(...g(u2, v2)); ctx.closePath();
+            ctx.clip();
+            ctx.setTransform(a, b, c, dd, e, f);
+            ctx.drawImage(img, 0, 0);
+            ctx.restore();
+        }
+
+        function render(redraw = false) {
+            ctx.drawImage(view, 0, 0, W, H);
+            let lost = false, err = NaN, Q = null, Hc = null;
+            if (tracker) {
+                Q = Array.from(tracker.getCorners());
+                Hc = Array.from(tracker.getHomography());
+                lost = diverged || !convex(Q);
+                if ($('ar').value !== 'off' && !lost) drawWarped(arCanvas[$('ar').value], Hc);
+                if ($('showTri').checked) {
+                    const T = Array.from(tracker.warpPoints(triangles(quad)));
+                    ctx.save();
+                    ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]);
+                    for (let k = 0; k < T.length; k += 6) { poly(T.slice(k, k + 6)); ctx.stroke(); }
+                    ctx.restore();
+                }
+                const G = gtCorners();
+                if (G) {
+                    for (let k = 0; k < 8; k += 2) err = Math.max(isNaN(err) ? 0 : err, Math.hypot(Q[k] - G[k], Q[k + 1] - G[k + 1]));
+                    if ($('showGt').checked) {
+                        ctx.save(); ctx.strokeStyle = '#ff40c0'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); poly(G); ctx.stroke(); ctx.restore();
+                    }
+                }
+                if ($('showQuad').checked) {
+                    ctx.save();
+                    ctx.strokeStyle = lost ? '#ff5252' : '#00e676'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
+                    poly(Q); ctx.stroke();
+                    ctx.fillStyle = ctx.strokeStyle;
+                    for (let k = 0; k < 8; k += 2) { ctx.beginPath(); ctx.arc(Q[k], Q[k + 1], 3.5, 0, 2 * Math.PI); ctx.fill(); }
+                    ctx.restore();
+                }
+            }
+            if (drag) {
+                ctx.save(); ctx.strokeStyle = '#80d8ff'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+                ctx.strokeRect(Math.min(drag.u0, drag.u1), Math.min(drag.v0, drag.v1), Math.abs(drag.u1 - drag.u0), Math.abs(drag.v1 - drag.v0));
+                ctx.restore();
+            }
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            const head = (source === 'video' ? `frame ${frame + 1}/${N}` : 'camera') +
+                (isNaN(ms) ? '' : `   ${ms.toFixed(1)} ms   ${iters} it`) + (isNaN(err) ? '' : `   off by ${err.toFixed(1)} px`);
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            ctx.fillRect(8, 8, 18 + ctx.measureText(head).width, 26);
+            ctx.fillStyle = lost ? '#ff8a80' : '#b9f6ca';
+            ctx.fillText(head, 16, 26);
+            ctx.restore();
+
+            // readouts
+            $('rFrame').textContent = source === 'video' ? `${frame + 1} / ${N}` + (initFrame ? ` (template from ${initFrame + 1})` : '') : 'live camera';
+            $('rMs').textContent = isNaN(ms) ? '– (reference frame)' : `${ms.toFixed(1)} ms`;
+            $('rMsAvg').textContent = loopMs.length ? `${(loopMs.reduce((a, b) => a + b, 0) / loopMs.length).toFixed(1)} ms` : '–';
+            $('rIt').textContent = isNaN(ms) ? '–' : String(iters);
+            $('rNp').textContent = tracker ? `${tracker.getNbParam()} (${$('warp').value.toLowerCase()})` : '–';
+            $('rState').textContent = !tracker ? 'no template' : lost ? (diverged ? 'diverged' : 'lost') : 'tracking OK';
+            $('rState').className = 'state ' + (tracker && !lost ? 'ok' : 'lost');
+            $('msg').textContent = msg;
+            $('rH').textContent = Hc ? [0, 1, 2].map((r) => Hc.slice(3 * r, 3 * r + 3).map((x) => x.toFixed(Math.abs(x) < 0.01 ? 6 : 3).padStart(10)).join(' ')).join('\n') : '–';
+            if (!isNaN(err)) {
+                if (!redraw && !isNaN(ms)) { acc.n++; acc.sum += err; acc.max = Math.max(acc.max, err); history.push(err); if (history.length > 60) history.shift(); }
+                $('aE').textContent = `${err.toFixed(2)} px`;
+                $('aMean').textContent = acc.n ? `${(acc.sum / acc.n).toFixed(2)} px` : '–';
+                $('aMax').textContent = acc.n ? `${acc.max.toFixed(2)} px` : '–';
+            } else for (const id of ['aE', 'aMean', 'aMax']) $(id).textContent = source === 'video' ? '–' : 'unknown (live)';
+            drawSpark();
+        }
+
+        function drawSpark() {
+            const w = sctx.canvas.width, h = sctx.canvas.height, maxPx = 10;
+            const css = getComputedStyle(document.documentElement);
+            sctx.clearRect(0, 0, w, h);
+            sctx.fillStyle = css.getPropertyValue('--surface-container');
+            sctx.fillRect(0, 0, w, h);
+            const y = (d) => h - Math.min(d, maxPx) / maxPx * (h - 8) - 4;
+            const bw = w / 60;
+            history.forEach((d, i) => {
+                sctx.fillStyle = d < LOST_PX ? css.getPropertyValue('--success') : css.getPropertyValue('--error');
+                sctx.globalAlpha = i === history.length - 1 ? 1 : 0.55;
+                sctx.fillRect(i * bw + 1, y(d), bw - 2, h - y(d));
+            });
+            sctx.globalAlpha = 1;
+            sctx.strokeStyle = css.getPropertyValue('--on-surface-variant');
+            sctx.setLineDash([8, 6]);
+            sctx.lineWidth = 2;
+            sctx.beginPath(); sctx.moveTo(0, y(LOST_PX)); sctx.lineTo(w, y(LOST_PX)); sctx.stroke();
+            sctx.setLineDash([]);
+        }
+
+        // ---------- 7. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (source === 'video' && frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            if (source === 'camera') cameraStep();
+            else if (!drag) {
+                const fps = +$('fps').value;
+                if (!fps || now - lastTick >= 1000 / fps - 2) { lastTick = now; step(); }
+            }
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+
+        // drag a rectangle: the template is taken from the image shown when the button is released
+        const canvasPt = (e) => {
+            const r = $('view').getBoundingClientRect();
+            return [Math.max(0, Math.min(W - 1, (e.clientX - r.left) * W / r.width)), Math.max(0, Math.min(H - 1, (e.clientY - r.top) * H / r.height))];
+        };
+        $('view').addEventListener('pointerdown', (e) => {
+            if (!gray) return;
+            const [u, v] = canvasPt(e);
+            drag = { u0: u, v0: v, u1: u, v1: v };
+            $('view').setPointerCapture(e.pointerId);
+        });
+        $('view').addEventListener('pointermove', (e) => {
+            if (!drag) return;
+            [drag.u1, drag.v1] = canvasPt(e);
+            if (!playing) render(true);
+        });
+        $('view').addEventListener('pointerup', () => {
+            if (!drag) return;
+            const r = [Math.min(drag.u0, drag.u1), Math.min(drag.v0, drag.v1), Math.max(drag.u0, drag.u1), Math.max(drag.v0, drag.v1)].map(Math.round);
+            drag = null;
+            if (r[2] - r[0] < 30 || r[3] - r[1] < 30) msg = 'Drag a larger rectangle (at least 30 x 30 pixels).';
+            else {
+                const old = quad;
+                quad = rectQuad(r);
+                if (initTemplate()) msg = `New template: ${r[2] - r[0]} x ${r[3] - r[1]} pixels` + (source === 'video' ? ` from frame ${frame + 1}.` : '.');
+                else quad = old;
+            }
+            render(true);
+        });
+        $('view').addEventListener('pointercancel', () => { drag = null; });
+
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => restart();
+        $('camBtn').onclick = () => (source === 'camera' ? stopCamera() : startCamera());
+        $('reinit').onclick = () => {
+            if (source === 'video') { restart(); return; }
+            if (!gray) return;
+            if (!tracker && !msg.startsWith('Re-init')) { msg = 'Drag a rectangle first.'; render(true); return; }
+            if (initTemplate()) msg = 'Re-init: template taken again from the same rectangle of the current image.';
+            render(true);
+        };
+        // a new setting: re-initialise on the same patch (sample video: from frame 1, as at the start)
+        for (const id of ['method', 'warp', 'levels']) $(id).addEventListener('change', () => {
+            if (source === 'video') {
+                const q = quad, f0 = initFrame;
+                showFrame(f0);
+                quad = q;
+                if (initTemplate()) msg = `Re-initialised from frame ${f0 + 1}.`;
+                render(true);
+            } else if (tracker) { initTemplate(); render(true); }
+        });
+        for (const id of ['showQuad', 'showTri', 'showGt', 'ar'])
+            $(id).addEventListener('change', () => { if (gray) render(true); });
+
+        restart();
+        for (const b of ['play', 'step', 'restart', 'camBtn', 'reinit']) $(b).disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        else play();
+    </script>
+</body>
+
+</html>

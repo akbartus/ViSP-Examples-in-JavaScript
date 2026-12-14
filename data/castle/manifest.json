@@ -1,0 +1,119 @@
+{
+  "frames": 30,
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 615.1674804688,
+    "fy": 615.1675415039,
+    "cx": 312.1889953613,
+    "cy": 243.4373779297,
+    "distortion": null,
+    "dir": "color",
+    "ext": "png",
+    "format": "8-bit grayscale PNG, copied unchanged from source image_%04d.png"
+  },
+  "depth": {
+    "width": 640,
+    "height": 480,
+    "fx": 476.0536193848,
+    "fy": 476.0534973145,
+    "cx": 311.4845581055,
+    "cy": 246.2832336426,
+    "scale_to_m": 0.000124986647,
+    "dir": "depth",
+    "ext": "bin",
+    "format": "raw uint16 little-endian, row-major, no header, width*height values; 0 = no data",
+    "deproject_coeffs_inverse_brown_conrady": [
+      0.165056542,
+      -0.0508309528,
+      0.00435937941,
+      0.00541406544,
+      0.250085592
+    ],
+    "note": "Tracker uses these intrinsics without distortion; ViSP example builds the point cloud with the coeffs."
+  },
+  "depth_M_color": [
+    [
+      0.9999922514,
+      -0.003901827615,
+      -0.000573842437,
+      -0.02470519207
+    ],
+    [
+      0.003898504889,
+      0.9999762774,
+      -0.005681734998,
+      0.0006583171198
+    ],
+    [
+      0.0005959979608,
+      0.005679453723,
+      0.9999836683,
+      -0.003773850389
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "depth_M_color_note": "Homogeneous transform color->depth camera (c2_M_c1): X_depth = depth_M_color * X_color. ViSP: setCameraTransformationMatrix({Camera2: depth_M_color}).",
+  "init_cMo_pose_vector": [
+    0.06988440346,
+    0.09132817024,
+    0.3345575353,
+    -2.684014069,
+    0.1235874193,
+    -0.5943761092
+  ],
+  "init_cMo_pose_vector_format": "chateau.0.pos as stored: vpPoseVector [tx, ty, tz, tux, tuy, tuz] (m, theta-u rad), colour camera",
+  "init_cMo": [
+    [
+      0.906309587821933,
+      -0.00224975127171885,
+      0.42260841170196095,
+      0.06988440346
+    ],
+    [
+      -0.1663976903076005,
+      -0.9211109974451652,
+      0.35194650026086166,
+      0.09132817024
+    ],
+    [
+      0.38847746354497137,
+      -0.38929355119856307,
+      -0.8351860818481575,
+      0.3345575353
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "model": {
+    "dir": "model",
+    "cao": "chateau.cao",
+    "parts_dir": "chateau_parts",
+    "parts": [
+      "chateau_floor.cao",
+      "chateau_front_door.cao",
+      "chateau_slope.cao",
+      "chateau_tower.cao"
+    ],
+    "init": "chateau.init",
+    "pose": "chateau.0.pos",
+    "config_color": "chateau.xml",
+    "config_depth": "chateau_depth.xml",
+    "depth_M_color": "depth_M_color.txt"
+  },
+  "source": {
+    "url": "https://github.com/lagadic/visp-images/tree/ca09c52fe0ff9bb0ddd0e5e24c6a635ce0fa8b43/mbt-depth/castel",
+    "repo": "https://github.com/lagadic/visp-images",
+    "commit": "ca09c52fe0ff9bb0ddd0e5e24c6a635ce0fa8b43"
+  },
+  "licence": "GPL-2.0 (ViSP-images, Inria)"
+}

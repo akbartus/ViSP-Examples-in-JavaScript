@@ -1,0 +1,50 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 1467 >>
+stream
+0 g
+170.08 611.02 m 170.08 634.51 151.04 653.54 127.56 653.54 c 104.08 653.54 85.04 634.51 85.04 611.02 c 85.04 587.54 104.08 568.50 127.56 568.50 c 151.04 568.50 170.08 587.54 170.08 611.02 c f
+496.07 611.02 m 496.07 626.68 483.37 639.37 467.72 639.37 c 452.06 639.37 439.37 626.68 439.37 611.02 c 439.37 595.37 452.06 582.68 467.72 582.68 c 483.37 582.68 496.07 595.37 496.07 611.02 c f
+496.07 270.87 m 496.07 286.52 483.37 299.21 467.72 299.21 c 452.06 299.21 439.37 286.52 439.37 270.87 c 439.37 255.21 452.06 242.52 467.72 242.52 c 483.37 242.52 496.07 255.21 496.07 270.87 c f
+155.91 270.87 m 155.91 286.52 143.22 299.21 127.56 299.21 c 111.91 299.21 99.21 286.52 99.21 270.87 c 99.21 255.21 111.91 242.52 127.56 242.52 c 143.22 242.52 155.91 255.21 155.91 270.87 c f
+0.6 g
+BT /F1 10 Tf 124.56 548.66 Td (1) Tj ET
+BT /F1 10 Tf 464.72 562.83 Td (2) Tj ET
+BT /F1 10 Tf 464.72 222.68 Td (3) Tj ET
+BT /F1 10 Tf 124.56 222.68 Td (4) Tj ET
+0 g
+BT /F1 16 Tf 56.00 781.89 Td (ViSP JavaScript - 4-dot target \(pose from points, visual servoing\)) Tj ET
+BT /F1 10 Tf 56.00 761.89 Td (Print at 100 % \("actual size", no "fit to page"\). The bar below must measure 10 cm.) Tj ET
+BT /F1 10 Tf 56.00 747.89 Td (Dot centres form a 12 cm square. Keep the page flat and the whole target in view.) Tj ET
+0 g 2 w 56.00 90.00 m 339.46 90.00 l S
+56.00 84.00 m 56.00 96.00 l S
+197.73 84.00 m 197.73 96.00 l S
+339.46 84.00 m 339.46 96.00 l S
+BT /F1 10 Tf 56.00 68.00 Td (10 cm) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000247 00000 n 
+0000001765 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1835
+%%EOF

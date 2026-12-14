@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pose from points - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #222; }
+  pre { font-size: 13px; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+<pre id="out"></pre>
+
+<script type="module">
+// Camera pose from 2D-3D point matches with every vpPose method, compared with the known true pose.
+// Serve the project folder over http (e.g. npx http-server) and open pose_from_points/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const px = 600, py = 600, u0 = 320, v0 = 240;   // pinhole camera, 640x480
+const ctx = document.getElementById('view').getContext('2d');
+
+// 1. Load ViSP compiled to WebAssembly
+const V = await createViSP();
+
+// 2. A known object: a 3x3 grid of points on a 20 cm square (metres, z = 0 plane)
+const obj = [];
+for (const y of [-0.1, 0, 0.1]) for (const x of [-0.1, 0, 0.1]) obj.push(x, y, 0);
+
+// 3. The true pose cMo (row-major 4x4): translation + rotation from a theta-u vector
+function pose(tx, ty, tz, rx, ry, rz) {
+  const th = Math.hypot(rx, ry, rz), [x, y, z] = th ? [rx / th, ry / th, rz / th] : [1, 0, 0];
+  const c = Math.cos(th), s = Math.sin(th), C = 1 - c;
+  return [c + x * x * C, x * y * C - z * s, x * z * C + y * s, tx,
+          y * x * C + z * s, c + y * y * C, y * z * C - x * s, ty,
+          z * x * C - y * s, z * y * C + x * s, c + z * z * C, tz, 0, 0, 0, 1];
+}
+const truth = pose(0.03, -0.02, 0.6, 0.35, -0.4, 0.15);
+const project = (M, i) => {
+  const X = obj.slice(3 * i, 3 * i + 3);
+  const [cx, cy, cz] = [0, 1, 2].map((r) => M[4 * r] * X[0] + M[4 * r + 1] * X[1] + M[4 * r + 2] * X[2] + M[4 * r + 3]);
+  return [px * cx / cz + u0, py * cy / cz + v0];
+};
+
+// 4. "Measure" the image points: true projection + 1 px gaussian noise, and two wrong matches
+const gauss = () => Math.sqrt(-2 * Math.log(Math.random() + 1e-12)) * Math.cos(2 * Math.PI * Math.random());
+const img = [];
+for (let i = 0; i < 9; i++) { const [u, v] = project(truth, i); img.push(u + gauss(), v + gauss()); }
+img[0] += 45; img[1] -= 30;                       // point 0
+img[8] -= 35; img[9] += 40;                       // point 4
+
+// 5. Compute the pose with each method
+const p = new V.Pose();
+p.setCamera(px, py, u0, v0);
+p.setPoints(obj, img, true);                      // true: image points are in pixels
+p.setInitialPose(pose(0.06, 0, 0.7, 0.3, -0.3, 0.3)); // rough guess, needed by VIRTUAL_VS alone
+p.setRansac(3 / px, 6, 1000);                     // 3 px threshold, at least 6 points must agree
+const err = (A, B) => {                           // position error (mm), rotation error (deg)
+  let tr = 0;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) tr += A[4 * r + c] * B[4 * r + c];
+  return [Math.hypot(A[3] - B[3], A[7] - B[7], A[11] - B[11]) * 1000,
+          Math.acos(Math.min(1, Math.max(-1, (tr - 1) / 2))) * 180 / Math.PI];
+};
+const lines = ['method                      pos (mm)  rot (deg)  RMS (px)  time (ms)'];
+let ransac = null;
+for (const m of ['LAGRANGE', 'DEMENTHON', 'VIRTUAL_VS', 'DEMENTHON_VIRTUAL_VS', 'LAGRANGE_VIRTUAL_VS', 'RANSAC']) {
+  const r = p.compute(m);
+  if (!r.ok) { lines.push(`${m.padEnd(26)} failed: ${r.error}`); continue; }
+  const [dt, dr] = err(r.cMo, truth);
+  lines.push(`${m.padEnd(26)} ${dt.toFixed(1).padStart(8)} ${dr.toFixed(2).padStart(10)} ${r.rmsPx.toFixed(2).padStart(9)} ${r.ms.toFixed(3).padStart(10)}`);
+  if (m === 'RANSAC') ransac = r;
+}
+document.getElementById('out').textContent = lines.join('\n');
+
+// 6. Draw the measured points (cyan) and the points reprojected with the RANSAC pose (green)
+ctx.lineWidth = 2;
+for (let i = 0; i < 9; i++) {
+  ctx.strokeStyle = '#00d8ff';
+  ctx.beginPath(); ctx.arc(img[2 * i], img[2 * i + 1], 7, 0, 2 * Math.PI); ctx.stroke();
+  if (!ransac) continue;
+  const [u, v] = project(ransac.cMo, i);
+  ctx.strokeStyle = '#00e676';
+  ctx.beginPath(); ctx.moveTo(u - 6, v); ctx.lineTo(u + 6, v); ctx.moveTo(u, v - 6); ctx.lineTo(u, v + 6); ctx.stroke();
+}
+document.getElementById('status').textContent = 'Done: cyan = measured points (2 are wrong matches), green = reprojected with the RANSAC pose.';
+p.delete();
+</script>
+</body>
+</html>
