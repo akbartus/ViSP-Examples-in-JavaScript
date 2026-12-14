@@ -1,9 +1,9 @@
 # ViSP JavaScript Examples
 
-Nine browser demos of [ViSP](https://visp.inria.fr)'s tracking and visual-servoing methods: plain HTML and JavaScript, with ViSP compiled to WebAssembly.
+Ten browser demos of [ViSP](https://visp.inria.fr)'s tracking and visual-servoing methods: plain HTML and JavaScript, with ViSP compiled to WebAssembly.
 
 > [!NOTE]
-> These examples are for learning: they show how ViSP's tracking and visual-servoing methods work. This is an unofficial port; ViSP is developed by Inria. Before reusing anything, check the licences in [CREDITS.md](CREDITS.md).
+> These examples are for learning: they show how ViSP's tracking and visual-servoing methods work. This is an unofficial port; ViSP is developed by Inria. Before reusing anything, check the licences of the code, models and media in [CREDITS.md](CREDITS.md).
 
 ## Live demos
 
