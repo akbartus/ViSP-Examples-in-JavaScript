@@ -1,0 +1,54 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 2554 >>
+stream
+0.92 0.90 0.86 rg 184.25 420.94 m 269.29 420.94 l 269.29 463.46 l 325.99 463.46 l 325.99 420.94 l 411.03 420.94 l 411.03 505.98 l 368.51 505.98 l 368.51 562.68 l 411.03 562.68 l 411.03 647.72 l 325.99 647.72 l 325.99 605.20 l 269.29 605.20 l 269.29 647.72 l 184.25 647.72 l 184.25 562.68 l 226.77 562.68 l 226.77 505.98 l 184.25 505.98 l h f
+0 G 0.8 w 184.25 420.94 m 269.29 420.94 l 269.29 463.46 l 325.99 463.46 l 325.99 420.94 l 411.03 420.94 l 411.03 505.98 l 368.51 505.98 l 368.51 562.68 l 411.03 562.68 l 411.03 647.72 l 325.99 647.72 l 325.99 605.20 l 269.29 605.20 l 269.29 647.72 l 184.25 647.72 l 184.25 562.68 l 226.77 562.68 l 226.77 505.98 l 184.25 505.98 l h S
+0.5 G 0.4 w 289.64 534.3308267716535 m 305.64 534.3308267716535 l 297.64 526.3308267716535 m 297.64 542.3308267716535 l S
+0.10 0.45 0.91 rg 181.75 418.44 5 5 re f
+BT 0.10 0.45 0.91 rg /F1 14 Tf 170.25 405.94 Td (1) Tj ET
+0.10 0.45 0.91 rg 408.53 418.44 5 5 re f
+BT 0.10 0.45 0.91 rg /F1 14 Tf 417.03 405.94 Td (2) Tj ET
+0.10 0.45 0.91 rg 408.53 645.22 5 5 re f
+BT 0.10 0.45 0.91 rg /F1 14 Tf 417.03 652.72 Td (3) Tj ET
+0.10 0.45 0.91 rg 181.75 645.22 5 5 re f
+BT 0.10 0.45 0.91 rg /F1 14 Tf 170.25 652.72 Td (4) Tj ET
+BT 0.3 g /F1 9 Tf 257.64 402.94 Td (80 mm) Tj ET
+BT 0.3 g /F1 9 Tf 419.03 531.33 Td (80 mm) Tj ET
+0 G 1 w 226.77385826771652 120 m 368.5061417322835 120 l 226.77385826771652 116 m 226.77385826771652 124 l 368.5061417322835 116 m 368.5061417322835 124 l S
+BT 0.3 g /F1 9 Tf 202.64 104.00 Td (This bar must measure 50 mm \(print at 100 %, no "fit to page"\).) Tj ET
+BT 0 g /F1 13 Tf 50.00 781.89 Td (ViSP JavaScript - cross for markerless model-based tracking) Tj ET
+BT 0.15 g /F1 10 Tf 50.00 761.89 Td (Top-face template at true size: 80 x 80 mm, notches 20 mm wide and 15 mm deep.) Tj ET
+BT 0.15 g /F1 10 Tf 50.00 744.89 Td (Cut this shape out of a 19 mm thick plain, light-coloured board \(wood, foam board, stacked card\),) Tj ET
+BT 0.15 g /F1 10 Tf 50.00 727.89 Td (or glue the template on it and saw along the line. Paint it plain: the tracker uses only its edges.) Tj ET
+BT 0.15 g /F1 10 Tf 50.00 710.89 Td (Other sizes work: enter the outline size and the thickness on the demo page.) Tj ET
+BT 0.15 g /F1 10 Tf 50.00 693.89 Td (When initialising, click the four outer corners of the top face in the order 1-2-3-4 shown here) Tj ET
+BT 0.15 g /F1 10 Tf 50.00 676.89 Td (\(counter-clockwise seen from above; any corner can be number 1\).) Tj ET
+BT 0.5 g /F1 7 Tf 50.00 40.00 Td (Made for this repository \(GPL-3.0-or-later\); no third-party content.) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000247 00000 n 
+0000000317 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2922
+%%EOF

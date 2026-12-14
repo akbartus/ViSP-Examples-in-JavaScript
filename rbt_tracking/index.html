@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Render-based tracking (RBT) of the toy car - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's render-based tracker (RBT) in the browser: the object's mesh is rendered with WebGL2 at the current pose, and ViSP's silhouette moving-edge, silhouette colour (CCD) and KLT features, compiled to WebAssembly, correct the pose. Colour images only.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled) { opacity: .55; }
+        .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+        .layout > figure { flex: 0 1 640px; }
+        #view, #liveView { width: 640px; max-width: 100%; display: block; background: #000; }
+        #liveView { cursor: crosshair; touch-action: manipulation; }
+        .side { flex: 1 1 300px; min-width: 280px; max-width: 440px; display: flex; flex-direction: column; gap: 12px; }
+        .side .card { margin: 0; padding: 12px 16px; }
+        .side h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 2px 12px; font-size: 13.5px; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; overflow-wrap: break-word; }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        #accSpark { width: 100%; height: 64px; display: block; border-radius: 8px; box-shadow: none; margin-top: 6px; }
+        .cbar-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--on-surface-variant); }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.dash { width: 20px; height: 0; border-radius: 0; border-top: 3px dashed #ffab40; background: none !important; }
+        .legend i.sq { border-radius: 0; }
+        .timebar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin: 8px 0 4px; background: var(--surface-container); }
+        .timebar span { display: block; height: 100%; }
+        .tkey { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--on-surface-variant); }
+        .tkey i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+        .buffers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .buffers figure { margin: 0; }
+        .buffers canvas { width: 100%; display: block; box-shadow: none; border-radius: 6px; background: #000; }
+        .buffers figcaption { font-size: 12px; color: var(--on-surface-variant); margin-top: 2px; }
+        #err { color: var(--error); font-size: 13px; }
+        [hidden] { display: none !important; }
+        #camErr { font-size: 13px; color: var(--error); }
+        #camErr.info { color: var(--on-surface-variant); }
+        #initDiagram { display: block; margin: 4px auto; box-shadow: none; background: none; }
+        #initText { font-size: 13.5px; margin: 6px 0 0; }
+        .side .card p.small { font-size: 12.5px; color: var(--on-surface-variant); margin: 6px 0 0; line-height: 1.45; }
+        #liveFov, #boxW, #boxH, #boxD { width: 72px; }
+        td.num { font-family: var(--mono); font-size: 13px; }
+    </style>
+</head>
+
+<body>
+    <h1>Render-based tracking (RBT) of the toy car</h1>
+    <p class="lead">ViSP 3.7's newest tracker does not need a hand-made edge model: it renders the object's mesh at the
+        current pose, reads the object's outline from that render and pulls the outline onto the image. ViSP renders
+        with Panda3D, which does not run in a browser, so here WebGL2 makes the render and ViSP's own RBT feature
+        trackers, compiled to WebAssembly, do the rest. Colour images only: no depth sensor.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>Each frame, the tracker asks for a render of the mesh at its current pose estimate, with the camera intrinsics
+        and near/far planes that fit the object's 3D box. The render gives, for every pixel of the object, its distance
+        Z and its surface normal. Where Z jumps (the object's outline and inner steps such as the windscreen) are the
+        <em>silhouette</em> points. Then three kinds of features, which you can switch on and off, compare the model
+        with the image: <em>silhouette moving edges</em> look for the strongest image edge along the outline's normal,
+        <em>silhouette colour</em> (CCD) compares the colours just inside and just outside the outline, and
+        <em>KLT</em> follows corners on the object's surface, whose 3D position comes from the render. A colour
+        histogram of object and background gives each pixel a probability of being the car (the <em>mask</em>), used to
+        drop features on the background. Finally a Levenberg-Marquardt loop updates the pose.</p>
+
+    <div class="toolbar" id="modeBar">
+        <button id="camStart" disabled>Use camera</button>
+        <span class="hint">No toy car at hand? Track a box you have (a shoebox works) live with your webcam.</span>
+        <span id="camErr" role="status"></span>
+    </div>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="15">15 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+    </div>
+
+    <div class="toolbar" id="cueBar">
+        <span class="group">RBT features</span>
+        <label><input type="checkbox" id="fMe" checked> Silhouette moving edges</label>
+        <label><input type="checkbox" id="fCcd" checked> Silhouette colour (CCD)</label>
+        <label><input type="checkbox" id="fKlt" checked> KLT corners</label>
+        <label><input type="checkbox" id="fMask" checked> Colour-histogram mask</label>
+        <span class="hint">At least one feature stays on. A change restarts from the initial pose at frame 1.</span>
+    </div>
+
+    <div class="toolbar" id="cmpBar">
+        <label><input type="checkbox" id="cmpMbt" checked> Also run the classic model-based tracker (edges + KLT) on the same frames</label>
+    </div>
+
+    <div class="toolbar" id="showBar">
+        <span class="group">Show</span>
+        <label><input type="checkbox" id="showFill" checked> Render</label>
+        <label><input type="checkbox" id="showEdges" checked> Model edges</label>
+        <label><input type="checkbox" id="showGt"> Ground truth</label>
+        <label><input type="checkbox" id="showMbt" checked> Model-based tracker</label>
+        <label><input type="checkbox" id="showFeat" checked> Features</label>
+        <label><input type="checkbox" id="showBuffers" checked> Render buffers</label>
+    </div>
+
+    <div class="layout" id="sampleLayout">
+        <figure>
+            <canvas id="view" width="640" height="480"></canvas>
+            <figcaption class="legend">
+                <span><i class="line" style="background:#00e676"></i>RBT pose (rendered mesh)</span>
+                <span><i class="dash"></i>model-based tracker</span>
+                <span><i class="line" style="background:#ff40c0"></i>true pose</span>
+                <span><i style="background:#00ff00"></i>moving edge kept</span>
+                <span><i style="background:#ff0000"></i>rejected by the robust estimator</span>
+                <span><i style="background:#0000ff"></i>low contrast</span>
+                <span><i style="background:#800080"></i>threshold</span>
+                <span><i class="sq" style="background:#00ff00;width:6px;height:6px"></i>CCD contour point</span>
+                <span><i class="sq" style="background:#ff1744;width:6px;height:6px"></i>KLT point</span>
+            </figcaption>
+        </figure>
+        <div class="side">
+            <div class="card">
+                <h3>Accuracy (vs ground truth)</h3>
+                <dl class="readout">
+                    <dt>RBT</dt><dd id="aNow">–</dd>
+                    <dt>RBT mean / max</dt><dd id="aLoop">–</dd>
+                    <dt>Model-based</dt><dd id="mNow">–</dd>
+                    <dt>Model-based mean / max</dt><dd id="mLoop">–</dd>
+                    <dt>Last full loop</dt><dd id="aLast">–</dd>
+                </dl>
+                <canvas id="accSpark" width="600" height="128" aria-label="Position error of both trackers over the last frames"></canvas>
+                <div class="cbar-labels"><span>bars: RBT position error (0–20 mm)</span><span>line: model-based</span></div>
+            </div>
+            <div class="card">
+                <h3>Time per frame (RBT)</h3>
+                <dl class="readout">
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>This frame</dt><dd id="rMs">–</dd>
+                    <dt>Mean (this loop)</dt><dd id="rMsAvg">–</dd>
+                    <dt>Model-based</dt><dd id="mMs">–</dd>
+                </dl>
+                <div class="timebar" id="timebar"></div>
+                <div class="tkey">
+                    <span><i style="background:#7e57c2"></i>render (WebGL2 + read-back)</span>
+                    <span><i style="background:#26a69a"></i>mask + silhouette + features</span>
+                    <span><i style="background:#ffa726"></i>optimisation</span>
+                </div>
+                <div id="err"></div>
+            </div>
+            <div class="card">
+                <h3>Features (last optimisation)</h3>
+                <dl class="readout">
+                    <dt>Silhouette points</dt><dd id="rSil">–</dd>
+                    <dt>Moving edges</dt><dd id="rMe">–</dd>
+                    <dt>CCD contour</dt><dd id="rCcd">–</dd>
+                    <dt>KLT points</dt><dd id="rKlt">–</dd>
+                    <dt>Iterations</dt><dd id="rIter">–</dd>
+                    <dt>Render buffers</dt><dd id="rBuf">–</dd>
+                </dl>
+            </div>
+            <div class="card" id="buffersCard">
+                <h3>What the tracker sees</h3>
+                <div class="buffers">
+                    <figure><canvas id="bDepth" width="240" height="180"></canvas><figcaption>render depth Z (near → far)</figcaption></figure>
+                    <figure><canvas id="bNormal" width="240" height="180"></canvas><figcaption>render normals (object frame)</figcaption></figure>
+                    <figure><canvas id="bSil" width="240" height="180"></canvas><figcaption>depth edges: silhouette candidates, + kept points</figcaption></figure>
+                    <figure><canvas id="bMask" width="240" height="180"></canvas><figcaption>colour-histogram mask (whole image)</figcaption></figure>
+                </div>
+                <p class="small">The first three come from the WebGL2 render of the mesh (cropped to the object), not
+                    from a sensor; the mask is computed from the colour image.</p>
+            </div>
+        </div>
+    </div>
+
+    <section id="liveSection" hidden>
+        <div class="toolbar">
+            <button id="camStop">Stop camera</button>
+            <button id="liveReinit" class="outlined">Re-initialise</button>
+            <button id="liveUndo" class="outlined" disabled>Undo point</button>
+            <label title="Horizontal angle of view of your camera; it sets the intrinsics below">Camera field of view
+                <input type="number" id="liveFov" min="20" max="150" step="0.5" value="60"> ° horizontal</label>
+        </div>
+        <div class="toolbar">
+            <span class="group">Box (cm)</span>
+            <label>Width <input type="number" id="boxW" min="1" max="200" step="0.5" value="30"></label>
+            <label>Height <input type="number" id="boxH" min="1" max="200" step="0.5" value="11"></label>
+            <label>Depth <input type="number" id="boxD" min="1" max="200" step="0.5" value="18"></label>
+            <span class="hint">Width is the front side (left to right). Changing the size or the field of view asks for the corners again.</span>
+        </div>
+        <div class="toolbar">
+            <span class="group">Show</span>
+            <label><input type="checkbox" id="liveShowFill" checked> Render</label>
+            <label><input type="checkbox" id="liveShowFeat"> Features</label>
+        </div>
+        <div class="layout">
+            <figure>
+                <canvas id="liveView" width="640" height="480"></canvas>
+                <figcaption>Live camera, not mirrored (a mirrored image would flip the pose). Features: silhouette
+                    moving edges + silhouette colour + KLT, with the colour-histogram mask; no depth. A box whose
+                    colour differs from the table and the background works best.</figcaption>
+            </figure>
+            <div class="side">
+                <div class="card" id="initCard">
+                    <h3>Initialisation: click the corners</h3>
+                    <canvas id="initDiagram" width="220" height="220" aria-label="The box with the corner to click"></canvas>
+                    <p id="initText">–</p>
+                    <p class="small">Put the box on a table with its front (width) side towards the camera and the top
+                        visible, then click the marked corners in the image, in order. The image freezes at the first click.</p>
+                </div>
+                <div class="card">
+                    <h3>Live tracking</h3>
+                    <dl class="readout">
+                        <dt>State</dt><dd><span id="lState" class="state">–</span></dd>
+                        <dt>Tracking time</dt><dd id="lMs">–</dd>
+                        <dt>Features</dt><dd id="lFeat">–</dd>
+                        <dt>Distance (mm)</dt><dd id="lD">–</dd>
+                        <dt>Init fit (rms)</dt><dd id="lFit">–</dd>
+                    </dl>
+                </div>
+                <div class="card">
+                    <h3>Camera intrinsics (estimated)</h3>
+                    <dl class="readout">
+                        <dt>Image</dt><dd id="lSize">–</dd>
+                        <dt>px, py</dt><dd id="lPx">–</dd>
+                        <dt>u0, v0</dt><dd id="lU0">–</dd>
+                    </dl>
+                    <p class="small">Built from the field of view and the image size, without lens distortion (the RBT
+                        refuses distorted camera models). A wrong field of view shows up mostly as a wrong distance.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <h2>What the numbers show</h2>
+    <p>The frames are rendered, so the error against the true pose is exact. On this sequence (colour frames only,
+        measured with this page, all 220 frames, mean / worst frame; time per frame on a laptop, it varies by machine):</p>
+    <table>
+        <thead><tr><th>Tracker and features</th><th>Position error</th><th>Rotation error</th><th>Time per frame</th></tr></thead>
+        <tbody id="resultsTable">
+            <tr><td>RBT: moving edges + colour + KLT (+ mask)</td><td class="num">0.9 / 2.6 mm</td><td class="num">0.8 / 2.0°</td><td class="num">21 ms</td></tr>
+            <tr><td>RBT: colour + KLT</td><td class="num">0.9 / 2.3 mm</td><td class="num">0.9 / 2.0°</td><td class="num">29 ms</td></tr>
+            <tr><td>RBT: moving edges + colour</td><td class="num">1.0 / 2.7 mm</td><td class="num">1.0 / 3.1°</td><td class="num">18 ms</td></tr>
+            <tr><td>RBT: colour only</td><td class="num">1.0 / 2.5 mm</td><td class="num">1.0 / 3.3°</td><td class="num">16 ms</td></tr>
+            <tr><td>RBT: moving edges + KLT</td><td class="num">2.0 / 11.6 mm</td><td class="num">1.7 / 4.8°</td><td class="num">8 ms</td></tr>
+            <tr><td>RBT: moving edges only</td><td class="num">1.8 / 6.3 mm</td><td class="num">2.5 / 11.1°</td><td class="num">5 ms</td></tr>
+            <tr><td>RBT: KLT only</td><td class="num">7.9 / 21 mm (drifts)</td><td class="num">2.3 / 5.2°</td><td class="num">5 ms</td></tr>
+            <tr><td>Model-based tracker: edges + KLT</td><td class="num">1.5 / 7.0 mm</td><td class="num">1.0 / 4.0°</td><td class="num">12 ms</td></tr>
+        </tbody>
+    </table>
+    <p>The colour feature (CCD) is the strongest here: the red and cream car stands out from the wooden table, and the
+        CCD statistics pull the whole outline at once, from further away than moving edges. It is also the slowest part
+        (most of the optimisation time). Moving edges along the outline are fast but, alone, are pulled by the wood
+        grain at times; KLT alone drifts, as ViSP's tutorial warns (the 3D points of the corners come from the model at
+        the last pose, so small errors add up). Silhouette features fix that drift. The classic model-based tracker uses
+        a hand-made edge model with all the car's edges; the RBT needs only the mesh.</p>
+    <p>How this port works: ViSP builds the RBT only with Panda3D. Here, the parts that need Panda3D (the renderer
+        and the depth-edge shader) are replaced: WebGL2 renders the mesh into a float buffer (normal + Z per pixel) at the
+        pose, intrinsics and near/far planes the tracker asks for, and a C++ port of ViSP's depth-edge shader finds the
+        silhouette. Everything else is ViSP's own code compiled to WebAssembly: the feature trackers, the mask, the
+        silhouette point sampling; the tracking loop mirrors <code>vpRBTracker::track()</code>. The mesh is built in
+        JavaScript from the same <code>car.cao</code> the other demos use (the wheel cylinders are tessellated).
+        Settings follow the tutorial's colour-only example (<code>dragon.json</code>); the moving edges use a shorter
+        range and a lower threshold (8 px, 10) than the tutorial's example, which suits this small, slightly blurred car
+        better. Not ported: drift detection, visual odometry and the dense depth feature (no depth sensor here).</p>
+
+    <p class="credits">Sample data: the rendered toy car of this repository (own procedural model, renderer and table;
+        GPL-3.0-or-later, see <code>data/car/README.md</code>); only its colour frames are used here.</p>
+    <p class="credits">Tracker: ViSP's render-based tracker (Inria, GPL-2.0-or-later), see the
+        <a href="https://visp-doc.inria.fr/doxygen/visp-daily/tutorial-tracking-rbt.html">Tutorial: Tracking with the
+        Render-Based Tracker</a>. Its feature trackers are compiled to WebAssembly without Panda3D
+        (<code>wasm/visp_rbt.js</code>); the comparison uses <code>wasm/visp_mbt.js</code>.</p>
+    <p class="credits">Method reference (cited by the tutorial): A. Petit, E. Marchand, K. Kanani, "Combining
+        complementary edge, point and color cues in model-based tracking for highly dynamic scenes", IEEE ICRA 2014.
+        The colour feature is based on the Contracting Curve Density algorithm: R. Hanek, M. Beetz, "The Contracting
+        Curve Density Algorithm: Fitting Parametric Curve Models to Images Using Local Self-Adapting Separation
+        Criteria", International Journal of Computer Vision, 2004.</p>
+
+    <script type="module">
+        import createViSPRBT from '../wasm/visp_rbt.js';
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters } from '../visp/camera.js';
+        import { loadMeshFromCao, boxMesh, RbtRenderer, rbtTrack } from './rbt_render.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/car/';
+
+        // ---------- 1. load ViSP (RBT + model-based tracker), the mesh and the colour frames ----------
+        let V, M, renderer;
+        try {
+            [V, M] = await Promise.all([createViSPRBT(), createViSP()]);
+        } catch (e) { status.textContent = 'ViSP (WebAssembly) could not be loaded: ' + e.message; throw e; }
+        status.textContent = 'Loading toy car sequence…';
+        const man = await (await fetch(DATA + 'manifest.json')).json();
+        const gt = (await (await fetch(DATA + man.gt_poses)).json()).cMo;
+        const C = man.color, N = man.frames, W = C.width, H = C.height;
+        const cam = new vpCameraParameters(C.fx, C.fy, C.cx, C.cy);
+        const mesh = await loadMeshFromCao(DATA + man.model.dir + '/' + man.model.cao);
+        try {
+            renderer = new RbtRenderer(W, H);
+        } catch (e) {
+            status.textContent = e.name === 'NoWebGL2' ? 'This demo needs WebGL2, which this browser does not offer (try a current Chrome, Edge, Firefox or Safari).'
+                : 'WebGL2 set-up failed: ' + e.message;
+            throw e;
+        }
+        renderer.setMesh('car', mesh);
+
+        // the model-based tracker (comparison) reads the .cao and its settings from the Emscripten file system
+        const mdir = DATA + man.model.dir + '/';
+        const getBytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+        M.FS.mkdirTree('/car/' + man.model.parts_dir);
+        await Promise.all([man.model.cao, man.model.config_color, ...man.model.parts.map((p) => man.model.parts_dir + '/' + p)]
+            .map(async (f) => M.FS.writeFile('/car/' + f, await getBytes(mdir + f))));
+
+        const pad = (i) => String(i).padStart(4, '0');
+        const frames = new Array(N);
+        let loaded = 0;
+        await Promise.all(Array.from({ length: N }, async (_, i) => {
+            const jpg = await fetch(`${DATA}${C.dir}/${pad(i)}.${C.ext}`).then((r) => r.blob());
+            frames[i] = await createImageBitmap(jpg);
+            status.textContent = `Loading toy car sequence… ${++loaded}/${N}`;
+        }));
+        const scratch = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        function pixels(i) {
+            scratch.drawImage(frames[i], 0, 0);
+            return scratch.getImageData(0, 0, W, H).data;
+        }
+
+        // ---------- 2. tracker settings: ViSP's JSON layout (tutorial-tracking-rbt, section 4.2; dragon.json) ----------
+        const FEATURES = {
+            me: { type: 'silhouetteMe', weight: 1, numCandidates: 3, useMask: false,
+                movingEdge: { maskSize: 7, minSampleStep: 1, mu: [0.5, 0.5], nMask: 180, range: 8, sampleStep: 1, strip: 2,
+                    thresholdType: 'normalized', threshold: 10 } },
+            ccd: { type: 'silhouetteColor', weight: 0.1, useMask: true, minMaskConfidence: 0.8, ccd: { h: 32, delta_h: 2, min_h: 16 } },
+            klt: { type: 'klt', weight: 1, useMask: true, minMaskConfidence: 0.5, maxReprojectionErrorPixels: 5,
+                newPointsMinPixelDistance: 4, minimumNumPoints: 20, blockSize: 5, useHarris: true, harris: 0.05,
+                maxFeatures: 500, minDistance: 5, pyramidLevels: 3, quality: 0.01, windowSize: 5 },
+        };
+        function rbtConfig(f) {
+            return {
+                vvs: { gain: 1.0, maxIterations: 10, mu: 0.01, muIterFactor: 0.1 },
+                silhouetteExtractionSettings: { threshold: { type: 'relative', value: 0.1 },
+                    sampling: { samplingRate: 1, numPoints: 512, reusePreviousPoints: true } },
+                mask: f.mask ? { type: 'histogram', bins: 32, objectUpdateRate: 0.1, backgroundUpdateRate: 0.1, maxDepthError: 0.01,
+                    computeOnlyOnBoundingBox: false } : null,
+                features: ['me', 'ccd', 'klt'].filter((k) => f[k]).map((k) => FEATURES[k]),
+            };
+        }
+        function newRbt(f, k, w, h, m, cMo) {
+            const t = new V.RbtTracker();
+            const ok = (r, what) => { if (!r) { const e = t.getLastError(); t.delete(); throw new Error(`${what}: ${e}`); } };
+            ok(t.setCamera(k.get_px(), k.get_py(), k.get_u0(), k.get_v0(), w, h), 'setCamera');
+            ok(t.setModelExtents(m.min, m.max), 'setModelExtents');
+            ok(t.configure(rbtConfig(f)), 'configure');
+            ok(t.setPose(cMo), 'setPose');
+            return t;
+        }
+        function newMbt() {
+            const t = new M.MbtTracker();
+            const ok = (r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
+            ok(t.setTrackerType(true, true, false, false), 'setTrackerType');
+            ok(t.loadConfigXml('/car/' + man.model.config_color, ''), 'loadConfigXml');
+            t.setCamera(C.fx, C.fy, C.cx, C.cy);
+            ok(t.loadModel('/car/' + man.model.cao), 'loadModel');
+            return t;
+        }
+
+        // pose error of P (16 row-major) against G (4x4): [position mm, rotation deg]
+        function poseErr(P, G) {
+            const dt = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+            let tr = 0;
+            for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) tr += P[r * 4 + k] * G[r][k];
+            return [dt, vpMath.deg(Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))))];
+        }
+
+        // ---------- 3. playback ----------
+        let rbt = null, mbt = null, feats = null, frame = -1;
+        let playing = false, timer = 0, lastTick = 0;
+        let loopMs = [], loopMbtMs = [], accHistory = [], acc = null, accM = null, last = null;
+        const stats = { loops: [] };      // finished loops (window.__rbtStats)
+        window.__rbtStats = stats;
+        const newAcc = () => ({ n: 0, sumT: 0, maxT: 0, sumR: 0, maxR: 0 });
+        const addAcc = (a, [dt, dr]) => { a.n++; a.sumT += dt; a.sumR += dr; a.maxT = Math.max(a.maxT, dt); a.maxR = Math.max(a.maxR, dr); };
+        const featState = () => ({ me: $('fMe').checked, ccd: $('fCcd').checked, klt: $('fKlt').checked, mask: $('fMask').checked });
+        const featName = (f) => [f.me && 'moving edges', f.ccd && 'colour', f.klt && 'KLT'].filter(Boolean).join(' + ') + (f.mask ? ' (+ mask)' : '');
+
+        function startLoop() {          // fresh trackers at the known pose of frame 0 (a reset keeps internal state)
+            rbt?.delete(); rbt = null;
+            mbt?.delete(); mbt = null;
+            feats = featState();
+            rbt = newRbt(feats, cam, W, H, mesh, man.init_cMo.flat());
+            if ($('cmpMbt').checked) {
+                mbt = newMbt();
+                if (!mbt.initFromPose(pixels(0), W, H, man.init_cMo.flat())) throw new Error(mbt.getLastError());
+            }
+            frame = -1; loopMs = []; loopMbtMs = []; acc = newAcc(); accM = newAcc();
+        }
+        function restart() {
+            $('err').textContent = '';
+            try { startLoop(); } catch (e) { $('err').textContent = 'Tracker set-up failed: ' + e.message; console.error(e); return; }
+            accHistory = [];
+            step();
+        }
+
+        function step() {
+            if (!rbt) return;
+            let next = frame + 1;
+            if (next >= N) {
+                if (!$('loop').checked) { pause(); return; }
+                startLoop();
+                next = 0;
+            }
+            const rgba = pixels(next);
+            const r = rbtTrack(rbt, renderer, 'car', rgba, W, H, cam);
+            frame = next;
+            $('err').textContent = r.ok ? '' : `Frame ${frame + 1}: ${rbt.getLastError()}`;
+            const e = poseErr(rbt.getPose(), gt[frame]);
+            addAcc(acc, e);
+            let eM = null, msM = NaN;
+            if (mbt) {
+                const t0 = performance.now();
+                mbt.track(rgba, W, H);
+                msM = performance.now() - t0;
+                eM = poseErr(mbt.getPose(), gt[frame]);
+                addAcc(accM, eM);
+            }
+            if (frame > 0 && r.ms) { loopMs.push(r.ms); if (mbt) loopMbtMs.push(msM); }   // frame 0 includes warm-up
+            last = { r, e, eM, msM };
+            accHistory.push([e[0], eM ? eM[0] : NaN]);
+            if (accHistory.length > 60) accHistory.shift();
+            draw();
+            if (frame === N - 1) {
+                const mean = (k) => loopMs.reduce((s, m) => s + m[k], 0) / loopMs.length;
+                const L = { features: featName(feats), meanT: +(acc.sumT / N).toFixed(2), maxT: +acc.maxT.toFixed(2),
+                    meanR: +(acc.sumR / N).toFixed(2), maxR: +acc.maxR.toFixed(2), ms: +mean('total').toFixed(1),
+                    msRender: +(mean('begin') + mean('render')).toFixed(1), msFeatures: +(mean('mask') + mean('silhouette') + mean('features')).toFixed(1),
+                    msOptim: +mean('vvs').toFixed(1), float: renderer.float };
+                if (mbt) Object.assign(L, { mbtMeanT: +(accM.sumT / N).toFixed(2), mbtMaxT: +accM.maxT.toFixed(2),
+                    mbtMeanR: +(accM.sumR / N).toFixed(2), mbtMaxR: +accM.maxR.toFixed(2),
+                    mbtMs: +(loopMbtMs.reduce((a, b) => a + b, 0) / loopMbtMs.length).toFixed(1) });
+                stats.loops.push(L);
+                $('aLast').textContent = `RBT ${L.meanT.toFixed(1)} mm` + (mbt ? `, model-based ${L.mbtMeanT.toFixed(1)} mm` : '');
+                if (!$('loop').checked) pause();
+            }
+        }
+
+        // ---------- 4. drawing ----------
+        const ctx = $('view').getContext('2d');
+        const actx = $('accSpark').getContext('2d');
+        const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v);
+
+        // ViSP's own feature display (each tracker's display(), recorded): [u, v, r, g, b, tracker index]
+        function drawFeatures(c, F, kinds) {
+            c.save();
+            c.lineWidth = 1;
+            for (let k = 0; k < F.length; k += 6) {
+                const u = F[k], v = F[k + 1], col = `rgb(${F[k + 2]},${F[k + 3]},${F[k + 4]})`, kind = kinds[F[k + 5]];
+                if (kind === 'silhouetteMe') {          // vpMeSite::display(): a cross coloured by the site's state
+                    c.strokeStyle = col;
+                    c.beginPath(); c.moveTo(u - 3, v); c.lineTo(u + 3, v); c.moveTo(u, v - 3); c.lineTo(u, v + 3); c.stroke();
+                } else if (kind === 'silhouetteColor') {
+                    c.fillStyle = col; c.fillRect(u - 1, v - 1, 2, 2);
+                } else {
+                    c.fillStyle = '#ff1744'; c.fillRect(u - 2, v - 2, 4, 4);
+                }
+            }
+            c.restore();
+        }
+
+        function draw() {
+            if (!last) return;
+            const { r, e, eM, msM } = last;
+            const P = rbt.getPose();
+            ctx.drawImage(frames[frame], 0, 0, W, H);
+            renderer.clear();
+            if ($('showGt').checked) { renderer.drawModel('car', gt[frame].flat(), cam, { line: [1, 0.25, 0.75, 1] }); renderer.clearDepth(); }
+            renderer.drawModel('car', P, cam, { fill: $('showFill').checked ? [0, 0.9, 0.46, 0.28] : null,
+                line: $('showEdges').checked ? [0, 0.9, 0.46, 1] : null });
+            ctx.drawImage(renderer.canvas, 0, 0);
+            if (mbt && $('showMbt').checked) {
+                const L = mbt.getModelForDisplay(W, H, false).lines;
+                ctx.save(); ctx.strokeStyle = '#ffab40'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.beginPath();
+                for (let k = 0; k < L.length; k += 4) { ctx.moveTo(L[k], L[k + 1]); ctx.lineTo(L[k + 2], L[k + 3]); }
+                ctx.stroke(); ctx.restore();
+            }
+            const counts = rbt.getFeatureCounts();
+            const kinds = counts.map((c) => c.type);
+            if ($('showFeat').checked) drawFeatures(ctx, rbt.getFeaturesForDisplay(), kinds);
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            const banner = `frame ${frame + 1}/${N}   RBT off by ${e[0].toFixed(1)} mm` + (eM ? `   model-based ${eM[0].toFixed(1)} mm` : '');
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            ctx.fillRect(8, 8, ctx.measureText(banner).width + 16, 26);
+            ctx.fillStyle = e[0] < 10 ? '#b9f6ca' : '#ff8a80';
+            ctx.fillText(banner, 16, 26);
+            ctx.restore();
+
+            // readouts
+            $('aNow').textContent = `${e[0].toFixed(1)} mm, ${e[1].toFixed(2)}°`;
+            $('aLoop').textContent = `${(acc.sumT / acc.n).toFixed(1)} / ${acc.maxT.toFixed(1)} mm`;
+            $('mNow').textContent = eM ? `${eM[0].toFixed(1)} mm, ${eM[1].toFixed(2)}°` : 'off';
+            $('mLoop').textContent = eM ? `${(accM.sumT / accM.n).toFixed(1)} / ${accM.maxT.toFixed(1)} mm` : '–';
+            $('rFrame').textContent = `${frame + 1} / ${N}`;
+            if (r.ms) {
+                const rend = r.ms.begin + r.ms.render, fe = r.ms.mask + r.ms.silhouette + r.ms.features, op = r.ms.vvs;
+                $('rMs').textContent = `${r.ms.total.toFixed(1)} ms` + (frame === 0 ? ' (first call)' : '');
+                const avg = (k) => loopMs.reduce((s, m) => s + k(m), 0) / loopMs.length;
+                const aR = loopMs.length ? avg((m) => m.begin + m.render) : rend, aF = loopMs.length ? avg((m) => m.mask + m.silhouette + m.features) : fe,
+                    aO = loopMs.length ? avg((m) => m.vvs) : op, aT = aR + aF + aO;
+                $('rMsAvg').textContent = loopMs.length ? `${avg((m) => m.total).toFixed(1)} ms = ${aR.toFixed(1)} + ${aF.toFixed(1)} + ${aO.toFixed(1)}` : '–';
+                $('timebar').innerHTML = [[aR, '#7e57c2'], [aF, '#26a69a'], [aO, '#ffa726']]
+                    .map(([v, c]) => `<span style="width:${(100 * v / aT).toFixed(1)}%;background:${c}" title="${v.toFixed(1)} ms"></span>`).join('');
+            }
+            $('mMs').textContent = mbt ? (loopMbtMs.length ? `${(loopMbtMs.reduce((a, b) => a + b, 0) / loopMbtMs.length).toFixed(1)} ms (mean)` : `${msM.toFixed(1)} ms`) : 'off';
+            const sil = rbt.getSilhouettePoints();
+            $('rSil').textContent = String(sil.length / 4);
+            const n = (t) => { const c = counts.find((x) => x.type === t); return c ? String(c.n) : 'off'; };
+            $('rMe').textContent = n('silhouetteMe');
+            $('rCcd').textContent = n('silhouetteColor') === 'off' ? 'off' : `${n('silhouetteColor')} terms`;
+            $('rKlt').textContent = n('klt') === 'off' ? 'off' : String(+n('klt') / 2);
+            $('rIter').textContent = `${rbt.getIterations()} (${rbt.getStoppingReason()})`;
+            $('rBuf').textContent = renderer.float ? 'float32 (normal + Z)' : '8-bit (fast mode)';
+            drawAccSpark();
+            if ($('showBuffers').checked && r.render) drawBuffers(r, sil);
+        }
+
+        function drawAccSpark() {
+            const w = actx.canvas.width, h = actx.canvas.height, maxMm = 20;
+            actx.clearRect(0, 0, w, h);
+            actx.fillStyle = css('--surface-container');
+            actx.fillRect(0, 0, w, h);
+            const y = (v) => h - Math.min(v, maxMm) / maxMm * (h - 8) - 4;
+            const bw = w / 60;
+            accHistory.forEach(([dt], i) => {
+                actx.fillStyle = dt < 10 ? css('--success') : css('--error');
+                actx.globalAlpha = i === accHistory.length - 1 ? 1 : 0.55;
+                actx.fillRect(i * bw + 1, y(dt), bw - 2, h - y(dt));
+            });
+            actx.globalAlpha = 1;
+            actx.strokeStyle = '#ffab40';
+            actx.lineWidth = 3;
+            actx.beginPath();
+            let started = false;
+            accHistory.forEach(([, m], i) => {
+                if (!Number.isFinite(m)) return;
+                (started ? actx.lineTo : actx.moveTo).call(actx, i * bw + bw / 2, y(m)); started = true;
+            });
+            actx.stroke();
+        }
+
+        // the render buffers, cropped around the object (same crop for depth, normals and silhouette)
+        const bufCanvas = new OffscreenCanvas(W, H), bufCtx = bufCanvas.getContext('2d');
+        function cropRect(rd) {
+            const cx = rd.x + rd.w / 2, cy = rd.y + rd.h / 2;
+            let w = Math.max(rd.w, rd.h * 4 / 3) * 1.15, h = w * 3 / 4;
+            return [cx - w / 2, cy - h / 2, w, h];
+        }
+        function showImage(id, img, rect) {
+            bufCtx.clearRect(0, 0, W, H);
+            bufCtx.putImageData(img, 0, 0);
+            const c = $(id).getContext('2d');
+            c.fillStyle = '#000'; c.fillRect(0, 0, c.canvas.width, c.canvas.height);
+            if (rect) c.drawImage(bufCanvas, ...rect, 0, 0, c.canvas.width, c.canvas.height);
+            else c.drawImage(bufCanvas, 0, 0, c.canvas.width, c.canvas.height);
+        }
+        function drawBuffers(r, sil) {
+            const rd = r.render, d = rd.data, isF = renderer.float, z0 = r.req.zNear, z1 = r.req.zFar;
+            const dep = new ImageData(W, H), nor = new ImageData(W, H);
+            for (let i = 0; i < rd.h; i++) for (let j = 0; j < rd.w; j++) {
+                const k = 4 * ((rd.h - 1 - i) * rd.w + j), o = 4 * ((rd.y + i) * W + rd.x + j);
+                const Z = isF ? d[k + 3] : d[k + 3] / 255 * z1;
+                if (!(Z > 0)) continue;
+                const g = Math.round(255 - 215 * Math.min(1, Math.max(0, (Z - z0) / (z1 - z0))));
+                dep.data[o] = dep.data[o + 1] = dep.data[o + 2] = g; dep.data[o + 3] = 255;
+                for (let c = 0; c < 3; c++) nor.data[o + c] = isF ? Math.round((d[k + c] + 1) * 127.5) : d[k + c];
+                nor.data[o + 3] = 255;
+            }
+            const rect = cropRect(rd);
+            showImage('bDepth', dep, rect);
+            showImage('bNormal', nor, rect);
+            const S = rbt.getSilhouetteMap(), si = new ImageData(W, H);
+            for (let k = 0; k < S.length; k++) if (S[k]) { si.data[4 * k] = si.data[4 * k + 1] = si.data[4 * k + 2] = 170; si.data[4 * k + 3] = 255; }
+            for (let k = 0; k < sil.length; k += 4) {           // kept points, 3 x 3 so they stay visible when scaled down
+                const u = Math.round(sil[k]), v = Math.round(sil[k + 1]);
+                for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+                    const o = 4 * ((v + a) * W + u + b);
+                    si.data[o] = 0; si.data[o + 1] = 230; si.data[o + 2] = 118; si.data[o + 3] = 255;
+                }
+            }
+            showImage('bSil', si, rect);
+            const Mk = rbt.getMask(), mi = new ImageData(W, H);
+            if (Mk.length === W * H) for (let k = 0; k < Mk.length; k++) {
+                mi.data[4 * k] = mi.data[4 * k + 1] = mi.data[4 * k + 2] = Mk[k]; mi.data[4 * k + 3] = 255;
+            }
+            showImage('bMask', mi, null);
+            if (Mk.length !== W * H) {
+                const c = $('bMask').getContext('2d');
+                c.fillStyle = '#bbb'; c.font = '13px Roboto, system-ui, sans-serif'; c.fillText('mask off', 12, 22);
+            }
+        }
+
+        // ---------- 5. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            const fps = +$('fps').value;
+            if (!fps || now - lastTick >= 1000 / fps - 2) {
+                lastTick = now;
+                try { step(); } catch (e) { console.error(e); $('err').textContent = 'Tracking stopped: ' + e.message; pause(); }
+            }
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+        function enforceFeatures() {            // at least one feature tracker stays on
+            const on = ['fMe', 'fCcd', 'fKlt'].filter((id) => $(id).checked);
+            for (const id of ['fMe', 'fCcd', 'fKlt']) {
+                $(id).disabled = on.length === 1 && $(id).checked;
+                $(id).parentElement.title = $(id).disabled ? 'At least one feature stays on' : '';
+            }
+        }
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => restart();
+        for (const id of ['fMe', 'fCcd', 'fKlt', 'fMask', 'cmpMbt'])
+            $(id).addEventListener('change', () => { enforceFeatures(); restart(); });
+        for (const id of ['showFill', 'showEdges', 'showGt', 'showMbt', 'showFeat'])
+            $(id).addEventListener('change', () => draw());
+        $('showBuffers').addEventListener('change', () => { $('buffersCard').hidden = !$('showBuffers').checked; draw(); });
+
+        // ---------- 6. live camera: track a box instead of the car ----------
+        // The toy car exists only in the rendered sequence, so the live mode tracks a box the user has: a box mesh from
+        // the size inputs, 4 clicked corners give the initial pose (vpPose), then the RBT tracks it on colour only.
+        const LOST_FRAMES = 8;
+        const CORNER_SIGNS = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+        const INIT_CORNERS = [[4, 'top front left'], [5, 'top front right'], [6, 'top back right'], [0, 'bottom front left']];
+        const LIVE_FEATS = { me: true, ccd: true, klt: true, mask: true };
+        const live = { on: false, src: null, W: 0, H: 0, srcW: 0, srcH: 0, cam: null, tracker: null, renderer: null, mesh: null,
+            pose: null, proc: null, rgba: null, mode: 'init', clicks: [], frozen: false, lostRun: 0, n: 0, lastStamp: -1,
+            raf: 0, msg: '', ms: NaN, fit: NaN, box: null, wasPlaying: false };
+        window.__live = live;
+        const lctx = $('liveView').getContext('2d');
+
+        function boxCorner(i, b = live.box) {
+            const [sx, sy, sz] = CORNER_SIGNS[i];
+            return [sx * b.w / 2, sy * b.d / 2, sz * b.h];
+        }
+        function readBox() {
+            const cm = (id, def) => Math.min(200, Math.max(1, +$(id).value || def)) / 100;
+            live.box = { w: cm('boxW', 30), h: cm('boxH', 11), d: cm('boxD', 18) };
+            live.mesh = boxMesh(live.box.w, live.box.d, live.box.h);
+            live.renderer?.setMesh('box', live.mesh);
+        }
+
+        async function openSource() {
+            if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { name: 'NoMediaDevices' });
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+                video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'environment' } } });
+            const video = document.createElement('video');
+            video.muted = true; video.playsInline = true; video.srcObject = stream;
+            await video.play();
+            if (!video.videoWidth) await new Promise((ok) => video.addEventListener('loadedmetadata', ok, { once: true }));
+            return { get width() { return video.videoWidth; }, get height() { return video.videoHeight; },
+                stamp: () => video.currentTime,
+                draw: (c, w, h) => c.drawImage(video, 0, 0, w, h),
+                stop: () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; } };
+        }
+        function cameraErrorText(e) {
+            const n = e?.name || '';
+            if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError')
+                return 'Camera access was not allowed. Allow the camera for this site (usually the camera icon in the address bar), then click Use camera again.';
+            if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError')
+                return 'No camera was found. Connect a webcam (or open this page on a phone) and try again; the sample sequence keeps working.';
+            if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError')
+                return 'The camera could not start; another app may be using it. Close that app and try again.';
+            if (n === 'NoMediaDevices')
+                return 'This browser does not offer camera access here. Open the page over https (or localhost) in a current browser.';
+            return `The camera could not start (${n || e?.message || 'unknown error'}).`;
+        }
+
+        function setupSize() {
+            live.srcW = live.src.width; live.srcH = live.src.height;
+            const s = Math.min(1, 640 / Math.max(live.srcW, live.srcH));
+            live.W = Math.round(live.srcW * s); live.H = Math.round(live.srcH * s);
+            live.proc = new OffscreenCanvas(live.W, live.H).getContext('2d', { willReadFrequently: true });
+            $('liveView').width = live.W; $('liveView').height = live.H;
+            live.renderer = new RbtRenderer(live.W, live.H);     // the render has the image's size
+            live.renderer.setMesh('box', live.mesh);
+            setupCamera('Click the corners to start tracking.');
+        }
+        function setupCamera(msg) {
+            const fov = Math.min(150, Math.max(20, +$('liveFov').value || 60));
+            const px = live.W / 2 / Math.tan(vpMath.rad(fov) / 2);
+            live.cam = new vpCameraParameters(px, px, live.W / 2, live.H / 2);
+            $('lSize').textContent = `${live.W} × ${live.H}` + (live.W !== live.srcW ? ` (from ${live.srcW} × ${live.srcH})` : '');
+            $('lPx').textContent = `${px.toFixed(1)}, ${px.toFixed(1)}`;
+            $('lU0').textContent = `${(live.W / 2).toFixed(1)}, ${(live.H / 2).toFixed(1)}`;
+            beginInit(msg);
+        }
+        function beginInit(msg) {
+            live.mode = 'init'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
+            updateInitUi();
+        }
+
+        // pose from the 4 clicked corners (not coplanar): Dementhon refined by virtual visual servoing
+        function poseFromClicks(clicks) {
+            const k = live.cam;
+            const p = live.pose ??= new M.Pose();
+            p.setCamera(k.get_px(), k.get_py(), k.get_u0(), k.get_v0());
+            const obj = INIT_CORNERS.flatMap(([i]) => boxCorner(i));
+            if (!p.setPoints(obj, clicks.flat(), true)) return { ok: false, msg: p.getLastError() };
+            let best = null;
+            for (const m of ['DEMENTHON_VIRTUAL_VS', 'DEMENTHON_LAGRANGE_VIRTUAL_VS']) {
+                const r = p.compute(m);
+                if (!r.ok) continue;
+                const T = r.cMo;
+                const inFront = INIT_CORNERS.every(([i]) => { const X = boxCorner(i); return T[8] * X[0] + T[9] * X[1] + T[10] * X[2] + T[11] > 0.05; });
+                if (inFront && (!best || r.rmsPx < best.rmsPx)) best = r;
+            }
+            if (!best) return { ok: false, msg: 'No pose fits these clicks (the box would be behind the camera). Check the click order and click again.' };
+            const maxRms = Math.max(8, live.W / 50);
+            if (!(best.rmsPx < maxRms))
+                return { ok: false, msg: `The clicks do not fit the box (${best.rmsPx.toFixed(1)} px off). Check the order, the box size and the field of view, then click again.` };
+            return best;
+        }
+        function addClick(u, v) {
+            if (!live.on || live.mode !== 'init') return;
+            live.frozen = true;
+            live.clicks.push([u, v]);
+            live.msg = '';
+            if (live.clicks.length < INIT_CORNERS.length) { updateInitUi(); drawLive(); return; }
+            const r = poseFromClicks(live.clicks);
+            if (!r.ok) { beginInit(r.msg); drawLive(); return; }
+            try {
+                live.tracker?.delete(); live.tracker = null;
+                live.tracker = newRbt(LIVE_FEATS, live.cam, live.W, live.H, live.mesh, Array.from(r.cMo));
+            } catch (e) { console.error(e); beginInit('Tracker set-up failed: ' + e.message); drawLive(); return; }
+            live.fit = r.rmsPx;
+            live.ms = NaN;
+            live.mode = 'track'; live.frozen = false; live.clicks = []; live.lostRun = 0; live.n = 0;
+            updateInitUi();
+            drawLive();
+        }
+
+        function liveStep() {
+            const src = live.src;
+            if (!src) return;
+            if (src.width && (src.width !== live.srcW || src.height !== live.srcH)) setupSize();   // e.g. phone rotated
+            if (live.frozen) return;
+            const st = src.stamp();
+            if (st === live.lastStamp) return;
+            live.lastStamp = st;
+            src.draw(live.proc, live.W, live.H);
+            live.rgba = live.proc.getImageData(0, 0, live.W, live.H).data;
+            if (live.mode === 'track') {
+                const r = rbtTrack(live.tracker, live.renderer, 'box', live.rgba, live.W, live.H, live.cam);
+                live.ms = r.ms ? r.ms.total : NaN;
+                live.n++;
+                const T = live.tracker.getPose(), reason = live.tracker.getStoppingReason();
+                const sane = r.ok && T.every(Number.isFinite) && T[11] > 0.05 && T[11] < 5 &&
+                    reason !== 'object not in image' && reason !== 'not enough features';
+                live.lostRun = sane ? 0 : live.lostRun + 1;
+                if (live.lostRun >= LOST_FRAMES) beginInit('Tracking lost: click the corners again.');
+            }
+            drawLive();
+        }
+        live.step = liveStep;
+        function liveTick() {
+            if (!live.on) return;
+            live.raf = requestAnimationFrame(liveTick);
+            try { liveStep(); } catch (e) { console.error(e); stopCamera('Live tracking stopped: ' + e.message); }
+        }
+
+        const CLICK_COLORS = ['#ff5252', '#ffd740', '#40c4ff', '#69f0ae'];
+        function drawLive() {
+            const c = lctx, W2 = live.W;
+            c.drawImage(live.proc.canvas, 0, 0);
+            let banner, bad = false;
+            if (live.mode === 'track') {
+                const t = live.tracker, T = t.getPose();
+                const shaky = live.lostRun > 0;
+                live.renderer.clear();
+                live.renderer.drawModel('box', T, live.cam, { fill: $('liveShowFill').checked ? (shaky ? [1, 0.32, 0.32, 0.28] : [0, 0.9, 0.46, 0.28]) : null,
+                    line: shaky ? [1, 0.32, 0.32, 1] : [0, 0.9, 0.46, 1] });
+                c.drawImage(live.renderer.canvas, 0, 0);
+                const counts = t.getFeatureCounts();
+                if ($('liveShowFeat').checked) drawFeatures(c, t.getFeaturesForDisplay(), counts.map((x) => x.type));
+                const fresh = !Number.isFinite(live.ms);
+                $('lMs').textContent = fresh ? '–' : `${live.ms.toFixed(1)} ms`;
+                const n = (ty) => counts.find((x) => x.type === ty)?.n ?? 0;
+                $('lFeat').textContent = `${n('silhouetteMe')} edges, ${n('silhouetteColor')} CCD, ${n('klt') / 2} KLT`;
+                $('lD').textContent = (Math.hypot(T[3], T[7], T[11]) * 1000).toFixed(0);
+                $('lFit').textContent = `${live.fit.toFixed(1)} px`;
+                bad = shaky;
+                banner = fresh ? 'initialised: move slowly' : shaky ? `unsure (${live.lostRun}/${LOST_FRAMES})` : 'tracking';
+                $('lState').textContent = shaky ? 'unsure' : 'tracking';
+                $('lState').className = 'state ' + (shaky ? 'lost' : 'ok');
+            } else {
+                live.clicks.forEach(([u, v], i) => {
+                    c.save();
+                    c.fillStyle = CLICK_COLORS[i]; c.strokeStyle = '#000'; c.lineWidth = 2;
+                    c.beginPath(); c.arc(u, v, 6, 0, 2 * Math.PI); c.fill(); c.stroke();
+                    c.font = '600 13px Roboto, system-ui, sans-serif'; c.fillStyle = '#fff';
+                    c.strokeText(String(i + 1), u + 9, v - 7); c.fillText(String(i + 1), u + 9, v - 7);
+                    c.restore();
+                });
+                const i = live.clicks.length;
+                bad = /lost|not|No pose|failed/.test(live.msg);
+                banner = `click ${i + 1}/4: ${INIT_CORNERS[i][1]} corner` + (live.frozen ? '   (image frozen)' : '');
+                $('lState').textContent = live.msg.startsWith('Tracking lost') ? 'lost' : 'waiting for clicks';
+                $('lState').className = 'state' + (live.msg.startsWith('Tracking lost') ? ' lost' : '');
+            }
+            c.save();
+            c.font = '500 14px Roboto, system-ui, sans-serif';
+            const tw = Math.min(W2 - 16, c.measureText(banner).width + 16);
+            c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, 8, tw, 26);
+            c.fillStyle = bad ? '#ff8a80' : '#b9f6ca'; c.fillText(banner, 16, 26);
+            if (live.mode === 'init' && live.msg) {
+                c.font = '500 13px Roboto, system-ui, sans-serif';
+                c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, live.H - 34, W2 - 16, 26);
+                c.fillStyle = '#ffd180'; c.fillText(live.msg, 16, live.H - 16, W2 - 32);
+            }
+            c.restore();
+        }
+
+        // the small diagram: the box in an oblique view (front face towards you), the corner to click ringed
+        function updateInitUi() {
+            const tracking = live.mode === 'track';
+            $('liveUndo').disabled = tracking || !live.clicks.length;
+            const i = live.clicks.length;
+            $('initText').innerHTML = tracking ? 'Tracking. Click <b>Re-initialise</b> to click the corners again.'
+                : (live.msg ? `<span style="color:var(--error)">${live.msg}</span><br>` : '') +
+                  `Click corner <b>${i + 1} of 4</b>: the <b>${INIT_CORNERS[i][1]}</b> corner of the box.`;
+            const b = live.box, c = $('initDiagram').getContext('2d');
+            const ink = css('--on-surface-variant') || '#555';
+            const S = 150 / Math.max(b.w + 0.5 * b.d, b.h + 0.5 * b.d), ox = 110 - S * (b.w + 0.45 * b.d) / 2, oy = 200;
+            const P = (X) => [ox + S * (X[0] + b.w / 2 + 0.45 * (X[1] + b.d / 2)), oy - S * (X[2] + 0.35 * (X[1] + b.d / 2)) - 10];
+            const face = (idx, fill) => {
+                c.fillStyle = fill; c.strokeStyle = '#4e342e'; c.lineWidth = 1.5;
+                c.beginPath(); idx.forEach((j, m) => (m ? c.lineTo : c.moveTo).call(c, ...P(boxCorner(j)))); c.closePath(); c.fill(); c.stroke();
+            };
+            c.clearRect(0, 0, 220, 220);
+            face([4, 5, 6, 7], '#e0b77e');
+            face([1, 2, 6, 5], '#b8874f');
+            face([0, 1, 5, 4], '#cf9f62');
+            c.fillStyle = '#4e342e'; c.font = '12px Roboto, system-ui, sans-serif';
+            const f = P([0, -b.d / 2, b.h / 2]);
+            c.fillText('front', f[0] - 14, f[1] + 4);
+            INIT_CORNERS.forEach(([j], m) => {
+                const [x, y] = P(boxCorner(j));
+                c.save();
+                if (!tracking && m === i) {
+                    c.strokeStyle = css('--primary') || '#1a73e8';
+                    c.lineWidth = 3; c.beginPath(); c.arc(x, y, 11, 0, 2 * Math.PI); c.stroke();
+                }
+                c.fillStyle = tracking || m < i ? '#2e7d32' : '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1.5;
+                c.beginPath(); c.arc(x, y, 6, 0, 2 * Math.PI); c.fill(); c.stroke();
+                c.fillStyle = ink; c.font = '600 12px Roboto, system-ui, sans-serif';
+                c.fillText(String(m + 1), x + (j === 4 || j === 0 ? -16 : 10), y + (j < 4 ? 14 : -6));
+                c.restore();
+            });
+            c.fillStyle = ink; c.font = '11px Roboto, system-ui, sans-serif';
+            c.fillText(`${(b.w * 100).toFixed(0)} × ${(b.h * 100).toFixed(0)} × ${(b.d * 100).toFixed(0)} cm (w × h × d)`, 8, 14);
+        }
+
+        async function startCamera() {
+            $('camStart').disabled = true;
+            $('camErr').className = 'info';
+            $('camErr').textContent = 'Asking for camera access…';
+            let src;
+            try { src = await openSource(); }
+            catch (e) { $('camErr').className = ''; $('camErr').textContent = cameraErrorText(e); $('camStart').disabled = false; return; }
+            if (document.hidden) { src.stop(); $('camStart').disabled = false; $('camErr').textContent = ''; return; }
+            $('camErr').textContent = '';
+            live.wasPlaying = playing;
+            pause();
+            for (const id of ['playBar', 'cueBar', 'cmpBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = true;
+            $('liveSection').hidden = false;
+            readBox();
+            live.on = true; live.src = src; live.lastStamp = -1; live.srcW = 0;
+            try { setupSize(); }
+            catch (e) { console.error(e); stopCamera(e.name === 'NoWebGL2' ? 'Live tracking needs WebGL2.' : 'Live tracking could not start: ' + e.message); return; }
+            liveTick();
+        }
+        function stopCamera(msg = '') {
+            if (!live.on) return;
+            live.on = false;
+            cancelAnimationFrame(live.raf);
+            live.src.stop(); live.src = null;
+            if (live.tracker) { live.tracker.delete(); live.tracker = null; }
+            for (const id of ['playBar', 'cueBar', 'cmpBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = false;
+            $('liveSection').hidden = true;
+            $('camStart').disabled = false;
+            $('camErr').className = 'info';
+            $('camErr').textContent = msg;
+            if (live.wasPlaying) play();
+        }
+
+        $('camStart').onclick = startCamera;
+        $('camStop').onclick = () => stopCamera();
+        $('liveReinit').onclick = () => { beginInit(''); drawLive(); };
+        $('liveUndo').onclick = () => {
+            live.clicks.pop();
+            if (!live.clicks.length) live.frozen = false;
+            updateInitUi(); drawLive();
+        };
+        $('liveFov').addEventListener('change', () => { if (live.on) { setupCamera('Field of view changed: click the corners again.'); drawLive(); } });
+        for (const id of ['boxW', 'boxH', 'boxD'])
+            $(id).addEventListener('change', () => { if (live.on) { readBox(); beginInit('Box size changed: click the corners again.'); drawLive(); } });
+        $('liveView').addEventListener('click', (e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            addClick((e.clientX - r.left) * live.W / r.width, (e.clientY - r.top) * live.H / r.height);
+        });
+        for (const id of ['liveShowFill', 'liveShowFeat'])
+            $(id).addEventListener('change', () => { if (live.on) drawLive(); });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && live.on) stopCamera('The camera was stopped because the page was hidden. Click Use camera to start again.');
+        });
+        window.addEventListener('pagehide', () => stopCamera());
+
+        enforceFeatures();
+        restart();
+        for (const b of ['play', 'step', 'restart']) $(b).disabled = false;
+        $('camStart').disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly + WebGL2)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        else play();
+    </script>
+</body>
+
+</html>

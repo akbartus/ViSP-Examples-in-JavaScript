@@ -2,7 +2,7 @@
 
 `visp_mbt.js` is a single self-contained ES module (WebAssembly embedded, no opencv.js needed) that
 exposes ViSP's generic model-based tracker (`vpMbGenericTracker`: moving edges, KLT, depth-normal and
-depth-dense features) to plain JavaScript as the class `MbtTracker`, plus the demo classes `MeLine`,
+depth-dense features) to plain JavaScript as the class `MbtTracker`, plus the demo classes `StereoMbtTracker`, `MeLine`,
 `MeEllipse`, `DotBlob`, `TemplateTracker`, `Pose`, `Servo` and `KeypointDetector` (below). It runs in browsers, workers and Node.
 
 Inside: ViSP v3.7.0 modules core, me, vision, visual_features, klt, mbt, blob, tt, vs, a minimal static OpenCV 4.10.0 (core, imgproc, video, features2d,
@@ -59,12 +59,45 @@ exception ever reaches JS):
 `loadModel` silences ViSP's own `> N points / lines / cylinders …` console lines (std::cout is muted
 while the `.cao` file is parsed); failures still come back through `getLastError()`.
 
+Stereo (two colour cameras, as in ViSP's `tutorial-mb-generic-tracker-stereo.cpp`):
+
+```js
+const s = new V.StereoMbtTracker();
+s.setTrackerType(true, true);                            // edge, klt (same for both cameras)
+s.loadConfigXml('/m/left.xml', '/m/right.xml');          // right may be '' (= left)
+s.setCameras([px, py, u0, v0], { px, py, u0, v0 });      // left, right
+s.setCameraTransformation(c2Mc1_16);                     // X_right = c2Mc1 · X_left
+s.loadModel('/m/object.cao');                            // one model for both cameras
+s.initFromPose(left, right, w, h, c1Mo16) || console.error(s.getLastError());
+// per frame
+s.track(left, right, w, h);
+const c1Mo = s.getPose();                                // left camera
+const { lines } = s.getModelForDisplay(1, w, h, false);  // 0 = left image, 1 = right image
+```
+
 ## Demo classes
 
 Same conventions as `MbtTracker`: create with `new V.X()`, free with `.delete()`; methods that can fail
 return `true/false` (or an object with `ok`/`error`) and the reason is in `getLastError()`; no C++
 exception reaches JS. `gray` is a Uint8Array of w·h or RGBA (4·w·h). Image points are `(u, v)` =
 (column, row) pixels; flat arrays are `[u, v, u, v, …]`. All embind arguments are required.
+
+**`StereoMbtTracker`** (vpMbGenericTracker with two colour cameras, "Camera1" = left = reference, "Camera2" =
+right; both views correct the single left-camera pose c1Mo in one minimisation):
+
+| method | notes |
+|---|---|
+| `setTrackerType(edge, klt)` | same features in both cameras; recreates the tracker and re-applies config, cameras, `c2Mc1` and model given before |
+| `setCameras(left, right)` | each `[px, py, u0, v0]` or `{px, py, u0, v0}`; pinhole, no distortion; override the XML `<camera>` |
+| `setCameraTransformation(c2Mc1)` | 16 numbers, row-major, X_right = c2Mc1 · X_left (ViSP's `cRightMcLeft`; `setCameraTransformationMatrix` with Camera1 = identity) |
+| `loadConfigXml(leftXml, rightXml)` / `loadModel(caoPath)` | one `.cao` for both cameras (`loadModel(path, path)`) |
+| `setMovingEdgeParams`, `setKltParams`, `setClipping`, `setAngles`, `setScanLineVisibilityTest`, `setGoodMovingEdgesRatioThreshold`, `setDisplayFeatures` | as in `MbtTracker`, applied to both cameras |
+| `initFromPose(left, right, w, h, c1Mo16)` | both images w × h (grey or RGBA); the right pose follows from `c2Mc1` |
+| `track(left, right, w, h)` | |
+| `getPose()` / `getPoseRight()` | c1Mo / c2Mo = c2Mc1 · c1Mo, Float64Array(16) |
+| `getProjectionError()` | degrees, over the features of both cameras |
+| `getNbFeatures()` | `{edge, klt}`, totals of both cameras |
+| `getModelForDisplay(cam, w, h, fullModel)` / `getFeaturesForDisplay(cam)` | `cam` 0 = left, 1 = right; same output as in `MbtTracker` |
 
 **`MeLine`** (vpMeLine) and **`MeEllipse`** (vpMeEllipse), moving edges:
 

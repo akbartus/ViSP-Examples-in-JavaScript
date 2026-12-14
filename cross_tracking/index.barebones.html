@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Markerless 3D model-based tracking - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<p><button id="cam">Use camera</button> (then click the 4 outer top corners of your 8 cm block, counter-clockwise)</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// Markerless model-based tracking of a plain cross-shaped block with moving edges only.
+// Part A (rendered sample, error against the ground truth) follows ViSP's tutorial
+//   https://github.com/lagadic/visp/blob/master/tutorial/tracking/model-based/generic/tutorial-mb-generic-tracker-full.cpp
+// Part B (webcam) follows ViSP's example program https://visp-doc.inria.fr/code/visp-mbt-tracker.cpp step by step.
+// Serve the project folder over http and open cross_tracking/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/cross/';
+const status = document.getElementById('status');
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const text = async (url) => (await fetch(url)).text();
+
+// 1. Load ViSP compiled to WebAssembly, the sequence description (camera intrinsics, initial pose...) and the true poses
+const V = await createViSP();
+const man = await (await fetch(DATA + 'manifest.json')).json();
+const gt = (await (await fetch(DATA + 'gt_poses.json')).json()).cMo;
+const C = man.color, W = C.width, H = C.height;
+
+// 2. Copy the CAD model and the tracker settings (same moving-edge values as the tutorial) into the WebAssembly file system
+V.FS.mkdirTree('/cross');
+for (const f of ['cross.cao', 'cross.xml']) V.FS.writeFile('/cross/' + f, await text(DATA + 'model/' + f));
+
+// 3. Load all frames (JPEG) as images
+const pad = (i) => String(i).padStart(4, '0');
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  const img = new Image();
+  await new Promise((ok) => { img.onload = ok; img.src = `${DATA}frames/${pad(i)}.jpg`; });
+  frames.push(img);
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// 4. The tracker, as in the tutorial: edge tracker (--tracker 0), settings from the XML, scan-line visibility,
+//    the CAD model, good-moving-edges ratio 0.2
+function createTracker(px, py, u0, v0) {
+  const t = new V.MbtTracker();
+  t.setTrackerType(true, false, false, false);           // edge, klt, depthNormal, depthDense
+  t.loadConfigXml('/cross/cross.xml', '');               // tracker.loadConfigFile(...)
+  t.setCamera(px, py, u0, v0);                           // tracker.setCameraParameters(cam)
+  t.setScanLineVisibilityTest(true);                     // tracker.setScanLineVisibilityTest(true)
+  t.loadModel('/cross/cross.cao');                       // tracker.loadModel(...)
+  t.setGoodMovingEdgesRatioThreshold(0.2);               // tracker.setGoodMovingEdgesRatioThreshold(0.2)
+  return t;
+}
+function drawLines(lines, color, width) {                // the model edges, [x1, y1, x2, y2, ...] in pixels
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  for (let k = 0; k < lines.length; k += 4) { ctx.moveTo(lines[k], lines[k + 1]); ctx.lineTo(lines[k + 2], lines[k + 3]); }
+  ctx.stroke();
+}
+// vpDisplay::displayFrame(I, cMo, cam, size, color): object axes x, y, z in one colour
+function drawFrame(cMo, px, py, u0, v0, size, color) {
+  const proj = ([X, Y, Z]) => {
+    const x = cMo[0] * X + cMo[1] * Y + cMo[2] * Z + cMo[3], y = cMo[4] * X + cMo[5] * Y + cMo[6] * Z + cMo[7];
+    const z = cMo[8] * X + cMo[9] * Y + cMo[10] * Z + cMo[11];
+    return [u0 + px * x / z, v0 + py * y / z];
+  };
+  const o = proj([0, 0, 0]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const a of [[size, 0, 0], [0, size, 0], [0, 0, size]]) { ctx.moveTo(...o); ctx.lineTo(...proj(a)); }
+  ctx.stroke();
+}
+const pixels = (src, w, h) => { ctx.drawImage(src, 0, 0, w, h); return ctx.getImageData(0, 0, w, h).data; };
+
+// ---------- Part A: the rendered sample ----------
+// The known initial pose replaces initClick; a fresh tracker each loop, so every loop starts from the same state
+let tracker = null, running = true;
+const init = () => {
+  if (tracker) tracker.delete();
+  tracker = createTracker(C.fx, C.fy, C.cx, C.cy);
+  return tracker.initFromPose(pixels(frames[0], W, H), W, H, man.init_cMo.flat());
+};
+init();
+status.textContent = 'Tracking the sample (edges only)…';
+
+let i = 0, sum = 0, max = 0;
+function loop() {
+  if (!running) return;
+  const t0 = performance.now();
+  if (!tracker.track(pixels(frames[i], W, H), W, H)) console.warn(tracker.getLastError());   // tracker.track(I)
+  const ms = performance.now() - t0;
+  const P = tracker.getPose(), G = gt[i];                    // tracker.getPose(cMo): 16 numbers row-major vs 4x4
+  drawLines(tracker.getModelForDisplay(W, H, false).lines, '#00e676', 2);   // tracker.display(...)
+  drawFrame(P, C.fx, C.fy, C.cx, C.cy, 0.025, '#2060ff');   // vpDisplay::displayFrame(I, cMo, cam, 0.025, ...)
+  const mm = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+  sum += mm; max = Math.max(max, mm);
+  ctx.fillStyle = '#b9f6ca';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${frames.length}  error ${tracker.getProjectionError().toFixed(1)}°  ` +
+    `position off by ${mm.toFixed(1)} mm (mean ${(sum / (i + 1)).toFixed(1)}, max ${max.toFixed(1)})  ${ms.toFixed(1)} ms`, 12, 24);
+  i = (i + 1) % frames.length;                              // next frame; at the end start again from the initial pose
+  if (i === 0) { init(); sum = 0; max = 0; }
+  setTimeout(loop, 33);                                     // about 30 frames per second
+}
+loop();
+
+// ---------- Part B: webcam, following ViSP's visp-mbt-tracker.cpp step by step ----------
+// Camera intrinsics: the program reads them from its XML file; here they come from a 60 degree horizontal field of view.
+// The block: 8 x 8 cm, 19 mm thick, as in data/cross/model/cross.cao (print data/cross/cross_template.pdf to make one).
+const INIT_POINTS = [[-0.04, -0.04, 0.0095], [0.04, -0.04, 0.0095], [0.04, 0.04, 0.0095], [-0.04, 0.04, 0.0095]]; // cross.init
+
+document.getElementById('cam').onclick = async () => {
+  running = false;
+  tracker.delete();
+  // vpOpenCVGrabber g; g.open(); g.acquire(I): open the camera and grab an image
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+  } catch (e) { status.textContent = 'The camera could not start: ' + e.name; return; }
+  const video = document.createElement('video');
+  video.srcObject = stream; video.muted = true; video.playsInline = true;
+  await video.play();
+  const w = video.videoWidth, h = video.videoHeight;
+  canvas.width = w; canvas.height = h;
+  const acquire = () => pixels(video, w, h);           // g.acquire(I) (also vpDisplay::display(I): the image is on the canvas)
+  let I = acquire();
+  // vpMbEdgeTracker tracker; tracker.loadConfigFile("....xml"); tracker.getCameraParameters(cam); tracker.loadModel(...)
+  const px = w / 2 / Math.tan(30 * Math.PI / 180), py = px, u0 = w / 2, v0 = h / 2;
+  const camTracker = createTracker(px, py, u0, v0);
+  // tracker.initClick(I, "....init", true): click the 4 points of the .init file in the frozen image,
+  // then the pose from these 2D-3D pairs (vpPose, as initClick does)
+  status.textContent = 'Click the 4 outer top corners, counter-clockwise';
+  const clicks = await new Promise((done) => {
+    const pts = [];
+    canvas.onclick = (e) => {
+      const r = canvas.getBoundingClientRect();
+      pts.push([(e.clientX - r.left) * w / r.width, (e.clientY - r.top) * h / r.height]);
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(pts.at(-1)[0] - 3, pts.at(-1)[1] - 3, 6, 6);
+      if (pts.length === 4) { canvas.onclick = null; done(pts); }
+    };
+  });
+  const pose = new V.Pose();
+  pose.setCamera(px, py, u0, v0);
+  pose.setPoints(INIT_POINTS.flat(), clicks.flat(), true);
+  const r = pose.compute('DEMENTHON_LAGRANGE_VIRTUAL_VS');
+  if (!r.ok || !camTracker.initFromPose(I, w, h, Array.from(r.cMo))) { status.textContent = 'Init failed: ' + (r.error || camTracker.getLastError()); return; }
+  // tracker.track(I); tracker.getPose(cMo); tracker.display(I, cMo, cam, vpColor::red, 1); vpDisplay::flush(I)
+  camTracker.track(I, w, h);
+  drawLines(camTracker.getModelForDisplay(w, h, false).lines, '#ff0000', 1);
+  status.textContent = 'Tracking (edges only)';
+  // while (1) { ... }
+  const step = () => {
+    I = acquire();                                          // g.acquire(I); vpDisplay::display(I)
+    camTracker.track(I, w, h);                                     // tracker.track(I)
+    const cMo = camTracker.getPose();                              // tracker.getPose(cMo)
+    drawLines(camTracker.getModelForDisplay(w, h, false).lines, '#ff0000', 1);   // tracker.display(I, cMo, cam, vpColor::red, 1)
+    drawFrame(cMo, px, py, u0, v0, 0.05, '#0000ff');        // vpDisplay::displayFrame(I, cMo, cam, 0.05, vpColor::blue)
+    requestAnimationFrame(step);                            // vpDisplay::flush(I), next image
+  };
+  requestAnimationFrame(step);
+};
+</script>
+</body>
+</html>

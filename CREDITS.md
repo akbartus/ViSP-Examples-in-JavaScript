@@ -11,6 +11,10 @@
 - libc++ and libc++abi (via Emscripten): LLVM project. Apache-2.0 WITH LLVM-exception. https://libcxx.llvm.org. `wasm/licenses/libcxx-LICENSE.txt`, `wasm/licenses/libcxxabi-LICENSE.txt`.
 - JavaScript bindings (`wasm/src/`): this repository. GPL-3.0-or-later.
 
+## Inside wasm/visp_rbt.js
+
+- ViSP 3.7.0 render-based tracker (modules/tracker/rbt: silhouette moving-edge, silhouette colour (CCD) and KLT feature trackers, colour histogram and mask), compiled without Panda3D; its tracking loop, clipping and silhouette extraction are re-implemented in our driver (`wasm/src/visp_rbt_bind.cpp`, GPL-3.0-or-later); rendering is done in the browser with WebGL2. Inria. GPL-2.0-or-later. Linked with the same ViSP, OpenCV, zlib, pugixml and Emscripten components as `wasm/visp_mbt.js` (licence texts in `wasm/licenses/`).
+
 ## Ported JavaScript helpers (visp/)
 
 All derived from ViSP (Inria, GPL-2.0-or-later) and distributed here under GPL-3.0-or-later. Changes: translated to JavaScript, simplified as noted in each file header. Source: https://github.com/lagadic/visp
@@ -33,6 +37,8 @@ All derived from ViSP (Inria, GPL-2.0-or-later) and distributed here under GPL-3
 - `data/bricks`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
 - `data/box`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
 - `data/car`: this repository's own rendering of a generic toy car, colour plus simulated depth-sensor images. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/cross`: this repository's own rendering of a light wooden block of the same shape as ViSP's model-based tracker example object (dimensions only; ViSP's own files are not used). GPL-3.0-or-later. Procedural, no third-party material.
+- `data/stereo`: this repository's own stereo rendering of the toy car from `data/car`. GPL-3.0-or-later. Procedural, no third-party material.
 - `data/me`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
 - `data/pose`: printable target and its coordinates, made for this repository. GPL-3.0-or-later.
 - The only third-party data is the castle sequence; no third-party textures, images or artwork are used anywhere else.
@@ -49,3 +55,5 @@ All derived from ViSP (Inria, GPL-2.0-or-later) and distributed here under GPL-3
 - E. Marchand, F. Chaumette, "Virtual visual servoing: a framework for real-time augmented reality", Eurographics, 2002.
 - F. Chaumette, S. Hutchinson, "Visual servo control, Part I: Basic approaches", IEEE Robotics & Automation Magazine, 2006.
 - E. Marchand, F. Spindler, F. Chaumette, "ViSP for visual servoing: a generic software platform with a wide class of robot control skills", IEEE Robotics & Automation Magazine, 2005.
+- A. Petit, E. Marchand, K. Kanani, "Combining complementary edge, point and color cues in model-based tracking for highly dynamic scenes", IEEE ICRA, 2014.
+- R. Hanek, M. Beetz, "The Contracting Curve Density algorithm: fitting parametric curve models to images using local self-adapting separation criteria", International Journal of Computer Vision, 2004.

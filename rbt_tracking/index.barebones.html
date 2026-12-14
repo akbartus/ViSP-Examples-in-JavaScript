@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Render-based tracking (RBT) of the toy car - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="view" width="640" height="480"></canvas>
+
+<script type="module">
+// ViSP's render-based tracker on the colour frames of the rendered toy car: silhouette moving edges + silhouette
+// colour (CCD) + KLT, with the colour-histogram object mask. The model is rendered with WebGL2 at the current pose;
+// ViSP (WebAssembly) finds the silhouette in that render and optimises the pose. No depth sensor is used.
+// Serve the project folder over http (e.g. npx http-server) and open rbt_tracking/index.barebones.html.
+import createViSPRBT from '../wasm/visp_rbt.js';
+import { vpCameraParameters } from '../visp/camera.js';
+import { loadMeshFromCao, RbtRenderer, rbtTrack } from './rbt_render.js';
+
+const DATA = '../data/car/';
+const status = document.getElementById('status');
+const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
+const json = async (url) => (await fetch(url)).json();
+
+// 1. Load ViSP's RBT (WebAssembly), the sequence description and the true poses
+const V = await createViSPRBT();
+const man = await json(DATA + 'manifest.json');
+const gt = (await json(DATA + 'gt_poses.json')).cMo;
+const C = man.color, W = C.width, H = C.height;
+const cam = new vpCameraParameters(C.fx, C.fy, C.cx, C.cy);
+
+// 2. A triangle mesh from the CAD model (faces + tessellated wheel cylinders), uploaded to the WebGL2 renderer
+const mesh = await loadMeshFromCao(DATA + 'model/car.cao');
+const renderer = new RbtRenderer(W, H);
+renderer.setMesh('car', mesh);
+
+// 3. Colour frames only (the depth files of the sequence are not used)
+const pad = (i) => String(i).padStart(4, '0');
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  frames.push(await createImageBitmap(await (await fetch(`${DATA}color/${pad(i)}.jpg`)).blob()));
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// 4. The tracker, configured like ViSP's tutorial JSON (tutorial-tracking-rbt, data/dragon/dragon.json)
+const config = {
+  vvs: { gain: 1.0, maxIterations: 10, mu: 0.01, muIterFactor: 0.1 },
+  silhouetteExtractionSettings: { threshold: { type: 'relative', value: 0.1 },
+    sampling: { samplingRate: 1, numPoints: 512, reusePreviousPoints: true } },
+  mask: { type: 'histogram', bins: 32, objectUpdateRate: 0.1, backgroundUpdateRate: 0.1, maxDepthError: 0.01 },
+  features: [
+    { type: 'silhouetteMe', weight: 1, numCandidates: 3, useMask: false,
+      movingEdge: { maskSize: 7, minSampleStep: 1, mu: [0.5, 0.5], nMask: 180, range: 16, sampleStep: 1, strip: 2,
+        thresholdType: 'normalized', threshold: 20 } },
+    { type: 'silhouetteColor', weight: 0.1, useMask: true, minMaskConfidence: 0.8, ccd: { h: 32, delta_h: 2, min_h: 16 } },
+    { type: 'klt', weight: 1, useMask: true, minMaskConfidence: 0.5, maxReprojectionErrorPixels: 5, newPointsMinPixelDistance: 4,
+      minimumNumPoints: 20, blockSize: 5, useHarris: true, harris: 0.05, maxFeatures: 500, minDistance: 5, pyramidLevels: 3,
+      quality: 0.01, windowSize: 5 },
+  ],
+};
+let tracker = null;
+function init() {   // a fresh tracker at the known pose of frame 0, every loop
+  tracker?.delete();
+  tracker = new V.RbtTracker();
+  tracker.setCamera(C.fx, C.fy, C.cx, C.cy, W, H);
+  tracker.setModelExtents(mesh.min, mesh.max);
+  if (!tracker.configure(config)) throw new Error(tracker.getLastError());
+  tracker.setPose(man.init_cMo.flat());
+}
+init();
+const rgbaOf = (bmp) => { ctx.drawImage(bmp, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+status.textContent = 'Tracking…';
+
+// 5. Track each frame: render at the current pose, run the features and the optimisation, draw, compare
+let i = 0;
+function loop() {
+  const r = rbtTrack(tracker, renderer, 'car', rgbaOf(frames[i]), W, H, cam);
+  if (!r.ok) console.warn(tracker.getLastError());
+
+  const P = tracker.getPose(), G = gt[i];                      // 4x4 row-major, metres
+  const mm = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+  renderer.clear();
+  renderer.drawModel('car', P, cam, { fill: [0, 0.9, 0.46, 0.25], line: [0, 0.9, 0.46, 1] });
+  ctx.drawImage(renderer.canvas, 0, 0);
+  ctx.fillStyle = '#b9f6ca';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(`frame ${i + 1}/${frames.length}  off by ${mm.toFixed(1)} mm  ${r.ms ? r.ms.total.toFixed(1) : '-'} ms`, 12, 24);
+
+  i = (i + 1) % frames.length;                                   // at the end start again from the initial pose
+  if (i === 0) init();
+  setTimeout(loop, 33);
+}
+loop();
+</script>
+</body>
+</html>

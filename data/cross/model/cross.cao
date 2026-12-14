@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Cross-shaped block for model-based tracking, written for this repository.
+# 8 x 8 cm square outline with a 2 x 1.5 cm notch in the middle of each side, 19 mm thick.
+# Object frame: origin at the centre of the block, x and y along the sides, z up (top face at z = +0.0095).
+# Units: metres. Faces are counter-clockwise seen from outside (outward normals), and each face starts
+# at a convex corner, so ViSP gets the right normal from its first three points.
+V1
+# 3D Points
+40                  # Number of points
+ -0.0400  -0.0400   0.0095     # 0: top
+ -0.0100  -0.0400   0.0095     # 1: top
+ -0.0100  -0.0250   0.0095     # 2: top
+  0.0100  -0.0250   0.0095     # 3: top
+  0.0100  -0.0400   0.0095     # 4: top
+  0.0400  -0.0400   0.0095     # 5: top
+  0.0400  -0.0100   0.0095     # 6: top
+  0.0250  -0.0100   0.0095     # 7: top
+  0.0250   0.0100   0.0095     # 8: top
+  0.0400   0.0100   0.0095     # 9: top
+  0.0400   0.0400   0.0095     # 10: top
+  0.0100   0.0400   0.0095     # 11: top
+  0.0100   0.0250   0.0095     # 12: top
+ -0.0100   0.0250   0.0095     # 13: top
+ -0.0100   0.0400   0.0095     # 14: top
+ -0.0400   0.0400   0.0095     # 15: top
+ -0.0400   0.0100   0.0095     # 16: top
+ -0.0250   0.0100   0.0095     # 17: top
+ -0.0250  -0.0100   0.0095     # 18: top
+ -0.0400  -0.0100   0.0095     # 19: top
+ -0.0400  -0.0400  -0.0095     # 20: bottom
+ -0.0100  -0.0400  -0.0095     # 21: bottom
+ -0.0100  -0.0250  -0.0095     # 22: bottom
+  0.0100  -0.0250  -0.0095     # 23: bottom
+  0.0100  -0.0400  -0.0095     # 24: bottom
+  0.0400  -0.0400  -0.0095     # 25: bottom
+  0.0400  -0.0100  -0.0095     # 26: bottom
+  0.0250  -0.0100  -0.0095     # 27: bottom
+  0.0250   0.0100  -0.0095     # 28: bottom
+  0.0400   0.0100  -0.0095     # 29: bottom
+  0.0400   0.0400  -0.0095     # 30: bottom
+  0.0100   0.0400  -0.0095     # 31: bottom
+  0.0100   0.0250  -0.0095     # 32: bottom
+ -0.0100   0.0250  -0.0095     # 33: bottom
+ -0.0100   0.0400  -0.0095     # 34: bottom
+ -0.0400   0.0400  -0.0095     # 35: bottom
+ -0.0400   0.0100  -0.0095     # 36: bottom
+ -0.0250   0.0100  -0.0095     # 37: bottom
+ -0.0250  -0.0100  -0.0095     # 38: bottom
+ -0.0400  -0.0100  -0.0095     # 39: bottom
+# 3D Lines
+0                  # Number of lines
+# Faces from 3D lines
+0                  # Number of faces
+# Faces from 3D points
+22                 # Number of faces
+20 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19   # top
+20 20 39 38 37 36 35 34 33 32 31 30 29 28 27 26 25 24 23 22 21   # bottom
+4 20 21 1 0   # side 0-1
+4 21 22 2 1   # side 1-2
+4 22 23 3 2   # side 2-3
+4 23 24 4 3   # side 3-4
+4 24 25 5 4   # side 4-5
+4 25 26 6 5   # side 5-6
+4 26 27 7 6   # side 6-7
+4 27 28 8 7   # side 7-8
+4 28 29 9 8   # side 8-9
+4 29 30 10 9   # side 9-10
+4 30 31 11 10   # side 10-11
+4 31 32 12 11   # side 11-12
+4 32 33 13 12   # side 12-13
+4 33 34 14 13   # side 13-14
+4 34 35 15 14   # side 14-15
+4 35 36 16 15   # side 15-16
+4 36 37 17 16   # side 16-17
+4 37 38 18 17   # side 17-18
+4 38 39 19 18   # side 18-19
+4 39 20 0 19   # side 19-0
+# 3D cylinders
+0                  # Number of cylinders
+# 3D circles
+0                  # Number of circles

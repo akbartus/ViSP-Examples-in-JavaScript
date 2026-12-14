@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stereo tracking - barebones</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  canvas { max-width: 49%; background: #000; }
+</style>
+</head>
+<body>
+<p id="status">Loading ViSP (WebAssembly)…</p>
+<canvas id="left" width="640" height="480"></canvas>
+<canvas id="right" width="640" height="480"></canvas>
+
+<script type="module">
+// Model-based tracking of the rendered toy car with two cameras (ViSP's stereo tutorial), checked against the true pose.
+// Serve the project folder over http (e.g. npx http-server) and open stereo_tracking/index.barebones.html.
+import createViSP from '../wasm/visp_mbt.js';
+
+const DATA = '../data/stereo/';
+const status = document.getElementById('status');
+const ctxL = document.getElementById('left').getContext('2d', { willReadFrequently: true });
+const ctxR = document.getElementById('right').getContext('2d', { willReadFrequently: true });
+const json = async (url) => (await fetch(url)).json();
+
+// 1. Load ViSP compiled to WebAssembly, the sequence description (two cameras, c2Mc1, initial pose) and the true poses
+const V = await createViSP();
+const man = await json(DATA + 'manifest.json');
+const gt = (await json(DATA + 'gt_poses.json')).cMo;          // left-camera pose of every frame
+const L = man.left, R = man.right, W = L.width, H = L.height;
+
+// 2. Copy the CAD model (the toy car of data/car) and the settings of each camera into the WebAssembly file system
+V.FS.mkdirTree('/car/car_parts');
+const put = async (url, path) => V.FS.writeFile(path, new Uint8Array(await (await fetch(url)).arrayBuffer()));
+for (const f of ['car.cao', 'car_parts/wheel.cao']) await put(DATA + man.model.dir + '/' + f, '/car/' + f);
+for (const f of ['car_left.xml', 'car_right.xml']) await put(DATA + 'model/' + f, '/car/' + f);
+
+// 3. Load all left and right frames (JPEG)
+const pad = (i) => String(i).padStart(4, '0');
+const bitmap = async (url) => createImageBitmap(await (await fetch(url)).blob());
+const frames = [];
+for (let i = 0; i < man.frames; i++) {
+  frames.push({ l: await bitmap(`${DATA}left/${pad(i)}.jpg`), r: await bitmap(`${DATA}right/${pad(i)}.jpg`) });
+  status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
+}
+
+// 4. Create the stereo tracker: edges + KLT in both images, one pose; the right camera is c2Mc1 away from the left one
+function createTracker() {
+  const t = new V.StereoMbtTracker();
+  t.setTrackerType(true, true);                                  // edge, klt (both cameras)
+  t.loadConfigXml('/car/car_left.xml', '/car/car_right.xml');
+  t.setCameras([L.fx, L.fy, L.cx, L.cy], [R.fx, R.fy, R.cx, R.cy]);
+  t.setCameraTransformation(man.c2Mc1.flat());                   // X_right = c2Mc1 * X_left
+  t.loadModel('/car/car.cao');
+  return t;
+}
+const rgbaOf = (ctx, bmp) => { ctx.drawImage(bmp, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+
+// 5. Start from the known initial pose on frame 0 (a fresh tracker each loop)
+let tracker = createTracker();
+const init = () => {
+  tracker.delete(); tracker = createTracker();
+  tracker.initFromPose(rgbaOf(ctxL, frames[0].l), rgbaOf(ctxR, frames[0].r), W, H, man.init_cMo.flat());
+};
+init();
+status.textContent = 'Tracking…';
+
+// 6. Track each frame pair, draw both images with the projected model, compare the pose with the ground truth
+const draw = (ctx, lines) => {
+  ctx.strokeStyle = '#00e676';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k < lines.length; k += 4) { ctx.moveTo(lines[k], lines[k + 1]); ctx.lineTo(lines[k + 2], lines[k + 3]); }
+  ctx.stroke();
+};
+let i = 0;
+function loop() {
+  const left = rgbaOf(ctxL, frames[i].l), right = rgbaOf(ctxR, frames[i].r);  // RGBA, converted to grey inside
+  const t0 = performance.now();
+  if (!tracker.track(left, right, W, H)) console.warn(tracker.getLastError());
+  const ms = performance.now() - t0;
+
+  const P = tracker.getPose(), G = gt[i];                        // left camera, 4x4 row-major, metres
+  const mm = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
+
+  draw(ctxL, tracker.getModelForDisplay(0, W, H, false).lines);  // 0 = left image, 1 = right image
+  draw(ctxR, tracker.getModelForDisplay(1, W, H, false).lines);
+  ctxL.fillStyle = '#b9f6ca';
+  ctxL.font = '16px sans-serif';
+  ctxL.fillText(`frame ${i + 1}/${frames.length}  off by ${mm.toFixed(1)} mm  ${ms.toFixed(1)} ms`, 12, 24);
+
+  // 7. Next frame; at the end start again from the initial pose
+  i = (i + 1) % frames.length;
+  if (i === 0) init();
+  setTimeout(loop, 33);                                          // about 30 frames per second
+}
+loop();
+</script>
+</body>
+</html>

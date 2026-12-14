@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stereo tracking (rendered) - ViSP JavaScript</title>
+    <meta name="description" content="ViSP's model-based tracker (vpMbGenericTracker) with two cameras in the browser: track a toy car in a rendered stereo sequence and compare one camera with two against the true pose.">
+    <link rel="stylesheet" href="../assets/style.css">
+    <script src="../assets/ui.js"></script>
+    <style>
+        .toolbar .group { font-size: 13px; font-weight: 500; color: var(--on-surface); margin-right: 4px; }
+        .toolbar .hint { font-size: 13px; color: var(--on-surface-variant); }
+        .toolbar label:has(input:disabled) { opacity: .55; }
+        .views { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 0; }
+        .views > figure { flex: 1 1 420px; max-width: 640px; margin: 0; }
+        .views canvas { width: 100%; display: block; background: #000; }
+        .views figcaption { font-size: 13px; color: var(--on-surface-variant); margin-top: 4px; }
+        .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; color: var(--on-surface-variant); margin: 6px 0 0; }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .legend i.line { width: 20px; height: 3px; border-radius: 2px; }
+        .legend i.dash { width: 20px; height: 0; border-radius: 0; border-top: 3px dashed #ff40c0; background: none !important; }
+        .legend i.dash.mono { border-top-color: #ffab40; }
+        .legend i.cross { width: 10px; height: 10px; border-radius: 0; background: none !important; position: relative; }
+        .legend i.cross::before, .legend i.cross::after { content: ""; position: absolute; background: #00d8ff; }
+        .legend i.cross::before { left: 4px; top: 0; width: 2px; height: 10px; }
+        .legend i.cross::after { top: 4px; left: 0; height: 2px; width: 10px; }
+        .panels { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; margin: 12px 0; }
+        .panels .card { margin: 0; padding: 12px 16px; flex: 1 1 300px; }
+        .panels .card.wide { flex: 2 1 520px; }
+        .panels h3 { font-size: 14px; margin: 0 0 6px; }
+        .readout { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 2px 12px; font-size: 13.5px; margin: 0; }
+        .readout dt { color: var(--on-surface-variant); }
+        .readout dd { margin: 0; font-family: var(--mono); font-size: 13px; text-align: right; overflow-wrap: break-word; }
+        table.cmp { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 0; }
+        table.cmp th, table.cmp td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--outline-variant, #ddd); }
+        table.cmp th:first-child, table.cmp td:first-child { text-align: left; color: var(--on-surface-variant); font-weight: 400; }
+        table.cmp td { font-family: var(--mono); font-size: 13px; }
+        table.cmp th.mono { color: #e65100; } table.cmp th.stereo { color: var(--success); }
+        .state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; padding: 2px 10px;
+            border-radius: 8px; background: var(--surface-container); }
+        .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+        .state.ok { color: var(--success); } .state.ok::before { background: var(--success); }
+        .state.lost { color: var(--error); } .state.lost::before { background: var(--error); }
+        #hist { width: 100%; height: 170px; display: block; border-radius: 8px; box-shadow: none; margin-top: 6px; }
+        .cbar-labels { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; font-size: 12px; color: var(--on-surface-variant); }
+        #err { color: var(--error); font-size: 13px; }
+        [hidden] { display: none !important; }
+        #camErr { font-size: 13px; color: var(--error); }
+        #camErr.info { color: var(--on-surface-variant); }
+        #liveL { cursor: crosshair; touch-action: manipulation; }
+        #initDiagram { display: block; margin: 4px auto; box-shadow: none; background: none; }
+        #initText { font-size: 13.5px; margin: 6px 0 0; }
+        .panels .card p.small { font-size: 12.5px; color: var(--on-surface-variant); margin: 6px 0 0; line-height: 1.45; }
+        #liveFov, #liveBase, #boxW, #boxH, #boxD { width: 72px; }
+        #liveNote { font-size: 13.5px; }
+    </style>
+</head>
+
+<body>
+    <h1>Stereo tracking (rendered)</h1>
+    <p class="lead">ViSP's model-based tracker with two cameras on one bar, as in ViSP's stereo tutorial: the same CAD
+        model is tracked in the left and the right image at once, and both views correct one single pose. The toy
+        car sequence is rendered, so the true pose is known and the page runs a one-camera tracker on the left images
+        next to the stereo one: you can see how much the second view helps.</p>
+    <span id="status">Loading ViSP (WebAssembly)…</span>
+
+    <p>Each camera has its own tracker (here moving edges and KLT corners, with the settings of ViSP's tutorial), but
+        they share one unknown: the pose of the car in the left camera, <code>c1Mo</code>. The right camera sees the car
+        through the fixed, calibrated transformation between the two cameras, <code>c2Mo = c2Mc1 · c1Mo</code>, so the
+        errors of both images go into one virtual visual servoing step. Here the cameras are 10 cm apart and slightly
+        turned towards each other.</p>
+
+    <div class="toolbar" id="modeBar">
+        <button id="camStart" disabled>Use cameras</button>
+        <span class="hint">Two webcams fixed side by side? Track a box with both. With one camera the page tracks the box with that camera only.</span>
+        <span id="camErr" role="status"></span>
+    </div>
+
+    <div class="toolbar" id="playBar">
+        <button id="play" class="filled" disabled>Play</button>
+        <button id="step" disabled>Step</button>
+        <button id="restart" class="outlined" disabled>Restart</button>
+        <label><input type="checkbox" id="loop" checked> Loop</label>
+        <label>Speed <select id="fps">
+            <option value="5">5 fps</option>
+            <option value="10">10 fps</option>
+            <option value="15">15 fps</option>
+            <option value="30" selected>30 fps (camera rate)</option>
+            <option value="0">As fast as possible</option>
+        </select></label>
+    </div>
+
+    <div class="toolbar" id="cueBar">
+        <span class="group">Cues</span>
+        <label><input type="checkbox" id="cueEdge" checked> Edges</label>
+        <label><input type="checkbox" id="cueKlt" checked> Corners (KLT)</label>
+        <span class="hint">Same cues for both trackers and both cameras; one of them must stay on. A change restarts at frame 1.</span>
+    </div>
+
+    <div class="toolbar" id="showBar">
+        <span class="group">Show</span>
+        <label><input type="checkbox" id="showModel" checked> Stereo model</label>
+        <label><input type="checkbox" id="showMono" checked> One-camera model</label>
+        <label><input type="checkbox" id="showGt"> Ground truth</label>
+        <label><input type="checkbox" id="showMe" checked> Moving-edge sites</label>
+        <label><input type="checkbox" id="showKlt" checked> KLT points</label>
+        <label><input type="checkbox" id="showAxes"> Object axes</label>
+    </div>
+
+    <div id="sampleLayout">
+        <div class="views">
+            <figure>
+                <canvas id="viewL" width="640" height="480"></canvas>
+                <figcaption>Left camera (reference: the pose is given in this camera)</figcaption>
+            </figure>
+            <figure>
+                <canvas id="viewR" width="640" height="480"></canvas>
+                <figcaption>Right camera, 10 cm to the right</figcaption>
+            </figure>
+        </div>
+        <div class="legend">
+            <span><i class="line" style="background:#00e676"></i>model, stereo pose</span>
+            <span><i class="dash mono"></i>model, one-camera pose (left images only)</span>
+            <span><i class="dash"></i>model, true pose</span>
+            <span><i style="background:#00e000"></i>edge site kept</span>
+            <span><i style="background:#ff9800"></i>low contrast</span>
+            <span><i style="background:#ffd400"></i>threshold</span>
+            <span><i style="background:#ff1744"></i>outlier</span>
+            <span><i class="cross"></i>KLT point</span>
+        </div>
+
+        <div class="panels">
+            <div class="card">
+                <h3>One camera vs two (vs ground truth)</h3>
+                <table class="cmp">
+                    <thead><tr><th></th><th class="mono">left only</th><th class="stereo">stereo</th></tr></thead>
+                    <tbody>
+                        <tr><td>Position error</td><td id="mT">–</td><td id="sT">–</td></tr>
+                        <tr><td>… along line of sight</td><td id="mA">–</td><td id="sA">–</td></tr>
+                        <tr><td>Rotation error</td><td id="mR">–</td><td id="sR">–</td></tr>
+                        <tr><td>Mean position (loop)</td><td id="mTm">–</td><td id="sTm">–</td></tr>
+                        <tr><td>Max position (loop)</td><td id="mTx">–</td><td id="sTx">–</td></tr>
+                        <tr><td>Mean along sight (loop)</td><td id="mAm">–</td><td id="sAm">–</td></tr>
+                        <tr><td>Mean / max rotation</td><td id="mRm">–</td><td id="sRm">–</td></tr>
+                        <tr><td>Projection error</td><td id="mP">–</td><td id="sP">–</td></tr>
+                        <tr><td>Time per frame (mean)</td><td id="mMs">–</td><td id="sMs">–</td></tr>
+                    </tbody>
+                </table>
+                <p class="small" id="aLast">Last full loop: –</p>
+            </div>
+            <div class="card wide">
+                <h3>Position error over the sequence</h3>
+                <canvas id="hist" width="1040" height="340" aria-label="Position error of the one-camera and the stereo tracker for every frame"></canvas>
+                <div class="cbar-labels"><span><b style="color:#e65100">orange</b>: left only, <b style="color:var(--success)">green</b>: stereo</span>
+                    <span>solid: position error, thin: along the line of sight</span><span id="histScale">0–40 mm</span></div>
+            </div>
+            <div class="card">
+                <h3>Stereo tracker</h3>
+                <dl class="readout">
+                    <dt>Frame</dt><dd id="rFrame">–</dd>
+                    <dt>State</dt><dd><span id="rState" class="state">–</span></dd>
+                    <dt>Edges left / right</dt><dd id="rEdge">–</dd>
+                    <dt>KLT left / right</dt><dd id="rKlt">–</dd>
+                    <dt>Translation (mm)</dt><dd id="rT">–</dd>
+                    <dt>Rotation θu (deg)</dt><dd id="rR">–</dd>
+                    <dt>Distance (mm)</dt><dd id="rD">–</dd>
+                </dl>
+                <div id="err"></div>
+            </div>
+        </div>
+    </div>
+
+    <section id="liveSection" hidden>
+        <p id="liveNote"></p>
+        <div class="toolbar">
+            <button id="camStop">Stop cameras</button>
+            <button id="liveReinit" class="outlined">Re-initialise</button>
+            <button id="liveUndo" class="outlined" disabled>Undo point</button>
+            <label>Left <select id="devL" aria-label="Left camera"></select></label>
+            <label id="devRWrap">Right <select id="devR" aria-label="Right camera"></select></label>
+        </div>
+        <div class="toolbar">
+            <label id="baseWrap" title="Distance between the two camera centres; the right camera is assumed parallel to the left one">Baseline
+                <input type="number" id="liveBase" min="1" max="100" step="0.5" value="10"> cm</label>
+            <label title="Horizontal angle of view of each camera; it sets the intrinsics">Field of view
+                <input type="number" id="liveFov" min="20" max="150" step="0.5" value="60"> ° horizontal</label>
+            <span class="group">Box (cm)</span>
+            <label>Width <input type="number" id="boxW" min="1" max="200" step="0.5" value="30"></label>
+            <label>Height <input type="number" id="boxH" min="1" max="200" step="0.5" value="11"></label>
+            <label>Depth <input type="number" id="boxD" min="1" max="200" step="0.5" value="18"></label>
+        </div>
+        <div class="views">
+            <figure>
+                <canvas id="liveL" width="640" height="480"></canvas>
+                <figcaption id="liveCapL">Left camera: click the corners here. Not mirrored (a mirrored image would flip the pose).</figcaption>
+            </figure>
+            <figure id="liveRFig">
+                <canvas id="liveR" width="640" height="480"></canvas>
+                <figcaption>Right camera (scaled to the size of the left image)</figcaption>
+            </figure>
+        </div>
+        <div class="panels">
+            <div class="card" id="initCard">
+                <h3>Initialisation: click the corners</h3>
+                <canvas id="initDiagram" width="220" height="220" aria-label="The box with the corner to click"></canvas>
+                <p id="initText">–</p>
+                <p class="small">Put the box on a table with its front (width) side towards the cameras and the top
+                    visible, then click the marked corners in the left image, in order. The images freeze at the first click.</p>
+            </div>
+            <div class="card">
+                <h3>Live tracking</h3>
+                <dl class="readout">
+                    <dt>Mode</dt><dd id="lMode">–</dd>
+                    <dt>State</dt><dd><span id="lState" class="state">–</span></dd>
+                    <dt>Projection error</dt><dd id="lErr">–</dd>
+                    <dt>Tracking time</dt><dd id="lMs">–</dd>
+                    <dt>Features</dt><dd id="lFeat">–</dd>
+                    <dt>Distance (mm)</dt><dd id="lD">–</dd>
+                    <dt>Init fit (rms)</dt><dd id="lFit">–</dd>
+                    <dt>Image</dt><dd id="lSize">–</dd>
+                    <dt>px, u0, v0</dt><dd id="lPx">–</dd>
+                </dl>
+                <p class="small">Intrinsics come from the field of view, without lens distortion, and the right camera is
+                    assumed to be parallel to the left one, the baseline to its right. A real stereo rig is calibrated
+                    (intrinsics of both cameras and <code>c2Mc1</code>, for example with ViSP's calibration tools); with
+                    guessed values the two views pull the pose in slightly different directions.</p>
+            </div>
+        </div>
+    </section>
+
+    <h2>Why a second camera helps</h2>
+    <p>From one camera, moving the car a little towards or away from the camera changes its image much less than moving
+        it sideways by the same amount: the image mainly shrinks or grows a little, and a small error in the size of the
+        car in the image becomes a large error in distance. The tracker can also trade distance against rotation (a car
+        that is slightly farther and turned looks almost the same). The right camera looks at the car from 10 cm to the
+        side, so a change of distance along the left camera's line of sight is a sideways move for it, which edges and
+        corners measure well. Turn on <em>One-camera model</em> and look at the right image: the one-camera pose fits the
+        left image, but the right image shows where it really is.</p>
+
+    <h2>What the numbers show</h2>
+    <p>Measured with this page in Chrome on all 200 frames (mean / worst frame, error of the left-camera pose against the true pose):</p>
+    <table>
+        <thead><tr><th>Cues</th><th>Tracker</th><th>Position error</th><th>along line of sight (mean)</th><th>Rotation error</th><th>Time / frame</th></tr></thead>
+        <tbody id="resultsTable">
+            <tr><td rowspan="2">edges + KLT (default)</td><td>left only</td><td>25 / 90 mm (lost)</td><td>21 mm</td><td>26 / 77°</td><td>~7 ms</td></tr>
+            <tr><td>stereo</td><td>1.3 / 3.7 mm</td><td>1.2 mm</td><td>0.8 / 2.0°</td><td>~14 ms</td></tr>
+            <tr><td rowspan="2">edges only (ViSP's tutorial default)</td><td>left only</td><td>40 / 115 mm (lost)</td><td>37 mm</td><td>27 / 77°</td><td>~1 ms</td></tr>
+            <tr><td>stereo</td><td>2.6 / 16 mm</td><td>2.4 mm</td><td>1.5 / 7.6°</td><td>~2 ms</td></tr>
+            <tr><td rowspan="2">KLT only</td><td>left only</td><td>52 / 76 mm (drifts)</td><td>50 mm</td><td>19 / 42°</td><td>~7 ms</td></tr>
+            <tr><td>stereo</td><td>25 / 46 mm (drifts)</td><td>22 mm</td><td>7 / 14°</td><td>~12 ms</td></tr>
+        </tbody>
+    </table>
+    <p>With one camera nearly all of the position error lies along the line of sight. On this sequence the
+        one-camera tracker first lets the distance wander by a few millimetres, then, in the second half (the car seen
+        from its side, at a distance that changes), the distance error grows, the pose turns to make up for it and the
+        tracker slides off the car. The stereo tracker stays within a few millimetres all the way: the error is about
+        twenty times smaller. KLT corners alone drift in both cases (the painted faces have few corners and small
+        errors add up), but two cameras halve the drift. The stereo tracker costs about twice the time: it processes
+        two images. Every loop gives the same numbers (both trackers restart from the initial pose);
+        another browser may give slightly different ones, as JPEG decoding differs a little.</p>
+    <p>Honest limitations: the cameras of the sequence are perfect pinholes and perfectly calibrated (known
+        <code>c2Mc1</code>, no lens distortion, exactly synchronised images); with a real rig, calibration errors limit
+        what the second view can add. The car is small in the image (about 150 to 200 px long), which makes the one-camera
+        distance estimate harder than for a large object. The projection error is ViSP's own measure (mean angle between
+        the projected model edges and the image gradient, over both images for the stereo tracker); with edges off the
+        page shows a similar estimate made in JavaScript (marked ≈). At the end of each loop both trackers restart from
+        the initial pose.</p>
+    <p>About the data: the toy car of the <a href="../car_rgbd_tracking/">RGB-D toy car demo</a> (same CAD model),
+        rendered by our own generator for two cameras on a hand-held bar, 10 cm apart and both turned by about 7° towards
+        a point 40 cm in front of the bar, at 35 to 45 cm from the car. The two cameras have slightly different
+        intrinsics (focal length 600 and 610 px), like two real cameras. The two videos are shown side by side in
+        <code>data/stereo/video_side_by_side.mp4</code>.</p>
+
+    <p class="credits">Method: ViSP's <a href="https://visp-doc.inria.fr/doxygen/visp-daily/tutorial-tracking-mb-generic-stereo.html">Tutorial:
+        Markerless generic model-based tracking using a stereo camera</a> (<code>tutorial-mb-generic-tracker-stereo.cpp</code>):
+        <code>vpMbGenericTracker</code> with two cameras, <code>setCameraTransformationMatrix</code> with the
+        right-from-left transformation, and its moving-edge, KLT and visibility settings.</p>
+    <p class="credits">Sample data: made for this repository: own procedural toy car (no brand, no real car model), own
+        software renderer, procedural paint and wooden table; no third-party images, textures or models.
+        GPL-3.0-or-later, see <code>data/stereo/README.md</code>.</p>
+    <p class="credits">Tracker: ViSP's <code>vpMbGenericTracker</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly
+        (<code>wasm/visp_mbt.js</code>, class <code>StereoMbtTracker</code>; see <code>wasm/README.md</code> for the bundled
+        components and their licences).</p>
+    <p class="credits">Method references: A.I. Comport, E. Marchand, M. Pressigout, F. Chaumette, "Real-time markerless
+        tracking for augmented reality: the virtual visual servoing framework", IEEE Transactions on Visualization and
+        Computer Graphics, 2006. S. Trinh, F. Spindler, E. Marchand, F. Chaumette, "A modular framework for model-based
+        visual tracking using edge, texture and depth features", IEEE/RSJ IROS 2018.</p>
+
+    <script type="module">
+        import createViSP from '../wasm/visp_mbt.js';
+        import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
+        import { vpCameraParameters } from '../visp/camera.js';
+        import { drawFrame } from '../visp/draw.js';
+
+        const $ = (id) => document.getElementById(id);
+        const status = $('status');
+        const DATA = '../data/stereo/';
+        const LOST_DEG = 30;
+
+        // ---------- 1. load ViSP and the sequence ----------
+        const V = await createViSP();
+        status.textContent = 'Loading stereo sequence…';
+        const man = await (await fetch(DATA + 'manifest.json')).json();
+        const gt = (await (await fetch(DATA + man.gt_poses)).json()).cMo;      // true left-camera pose c1Mo per frame
+        const CL = man.left, CR = man.right, N = man.frames;
+        const W = CL.width, H = CL.height;
+        const camL = new vpCameraParameters(CL.fx, CL.fy, CL.cx, CL.cy);
+        const camR = new vpCameraParameters(CR.fx, CR.fy, CR.cx, CR.cy);
+        const c2Mc1 = vpHomogeneousMatrix.fromArray(man.c2Mc1);                // X_right = c2Mc1 * X_left
+
+        // the toy car model (shared with the RGB-D toy car demo) and the two tracker settings files
+        const md = man.model, getBytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+        V.FS.mkdirTree('/car/' + md.parts_dir);
+        await Promise.all([
+            ...[md.cao, ...md.parts.map((p) => md.parts_dir + '/' + p)].map(async (f) => V.FS.writeFile('/car/' + f, await getBytes(DATA + md.dir + '/' + f))),
+            ...[md.config_left, md.config_right].map(async (f) => V.FS.writeFile('/car/' + f, await getBytes(DATA + md.config_dir + '/' + f)))]);
+
+        // frames: left and right JPEGs as bitmaps
+        const pad = (i) => String(i).padStart(4, '0');
+        const frames = new Array(N);
+        let loaded = 0;
+        await Promise.all(Array.from({ length: N }, async (_, i) => {
+            const [l, r] = await Promise.all([CL, CR].map((c) =>
+                fetch(`${DATA}${c.dir}/${pad(i)}.${c.ext}`).then((x) => x.blob()).then((b) => createImageBitmap(b))));
+            frames[i] = { l, r };
+            status.textContent = `Loading stereo sequence… ${++loaded}/${N}`;
+        }));
+        // pixels for the trackers: RGBA (ImageData.data); the binding converts it to grey itself
+        const scratch = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+        function pixels(bmp) { scratch.drawImage(bmp, 0, 0); return scratch.getImageData(0, 0, W, H).data; }
+
+        // ---------- 2. the trackers: stereo (both images) and mono (left images only), same settings ----------
+        let stereo = null, mono = null, probe = null, cues = null;
+        const ok = (t, r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
+        function newStereo(c) {
+            const t = new V.StereoMbtTracker();
+            ok(t, t.setTrackerType(c.edge, c.klt), 'setTrackerType');
+            ok(t, t.loadConfigXml('/car/' + md.config_left, '/car/' + md.config_right), 'loadConfigXml');
+            ok(t, t.setCameras([CL.fx, CL.fy, CL.cx, CL.cy], [CR.fx, CR.fy, CR.cx, CR.cy]), 'setCameras');
+            ok(t, t.setCameraTransformation(man.c2Mc1.flat()), 'setCameraTransformation');
+            ok(t, t.loadModel('/car/' + md.cao), 'loadModel');
+            return t;
+        }
+        function newMono(c) {
+            const t = new V.MbtTracker();
+            ok(t, t.setTrackerType(c.edge, c.klt, false, false), 'setTrackerType');
+            ok(t, t.loadConfigXml('/car/' + md.config_left, ''), 'loadConfigXml');
+            t.setCamera(CL.fx, CL.fy, CL.cx, CL.cy);
+            ok(t, t.loadModel('/car/' + md.cao), 'loadModel');
+            return t;
+        }
+        function makeTrackers() {
+            stereo?.delete(); mono?.delete();
+            cues = { edge: $('cueEdge').checked, klt: $('cueKlt').checked };
+            stereo = newStereo(cues);
+            mono = newMono(cues);
+        }
+        function initTrackers() {
+            const l = pixels(frames[0].l), r = pixels(frames[0].r), M = man.init_cMo.flat();
+            ok(stereo, stereo.initFromPose(l, r, W, H, M), 'initFromPose (stereo)');
+            ok(mono, mono.initFromPose(l, W, H, M), 'initFromPose (mono)');
+        }
+        // model lines of any left-camera pose in both images: an edge-only stereo tracker that is never run, only placed
+        function modelAt(c1Mo, rgbaL, rgbaR) {
+            probe ??= newStereo({ edge: true, klt: false });
+            probe.initFromPose(rgbaL, rgbaR, W, H, Array.from(c1Mo));
+            return [probe.getModelForDisplay(0, W, H, false).lines, probe.getModelForDisplay(1, W, H, false).lines];
+        }
+
+        // pose error of P (16 row-major) against G (4x4): position mm, its part along the line of sight, rotation deg
+        function poseErr(P, G) {
+            const d = [P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]];
+            const o = [G[0][3], G[1][3], G[2][3]], n = Math.hypot(...o);
+            let tr = 0;                                 // trace(R_P * R_G^T)
+            for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) tr += P[r * 4 + k] * G[r][k];
+            return { t: Math.hypot(...d) * 1000, a: Math.abs(d[0] * o[0] + d[1] * o[1] + d[2] * o[2]) / n * 1000,
+                r: vpMath.deg(Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2)))) };
+        }
+
+        // ---------- 3. playback ----------
+        let frame = -1, playing = false, timer = 0, lastTick = 0;
+        let hist = [], acc = null, last = null;
+        const stats = { loops: [] };                    // finished loops (window.__stereoStats)
+        window.__stereoStats = stats;
+        const newAcc = () => ({ n: 0, m: { t: 0, tx: 0, a: 0, r: 0, rx: 0, ms: 0, msn: 0 }, s: { t: 0, tx: 0, a: 0, r: 0, rx: 0, ms: 0, msn: 0 } });
+        const cueName = (c) => [c.edge && 'edges', c.klt && 'KLT'].filter(Boolean).join(' + ');
+        function addAcc(A, e, ms, i) {
+            A.t += e.t; A.tx = Math.max(A.tx, e.t); A.a += e.a; A.r += e.r; A.rx = Math.max(A.rx, e.r);
+            if (i > 0) { A.ms += ms; A.msn++; }         // frame 0 includes the first-call warm-up
+        }
+
+        function restart() {
+            $('err').textContent = '';
+            try { makeTrackers(); initTrackers(); }
+            catch (e) { $('err').textContent = 'Tracker set-up failed: ' + e.message; console.error(e); return; }
+            frame = -1; hist = []; acc = newAcc();
+            step();
+        }
+
+        function step() {
+            let next = frame + 1;
+            if (next >= N) {
+                if (!$('loop').checked) { pause(); return; }
+                makeTrackers(); initTrackers();          // fresh trackers from the initial pose: every loop is the same
+                next = 0; hist = []; acc = newAcc();
+            }
+            const f = frames[next], l = pixels(f.l), r = pixels(f.r);
+            let t0 = performance.now();
+            const okS = stereo.track(l, r, W, H);
+            const msS = performance.now() - t0;
+            t0 = performance.now();
+            const okM = mono.track(l, W, H);
+            const msM = performance.now() - t0;
+            frame = next;
+            $('err').textContent = !okS ? `Frame ${frame + 1}, stereo: ${stereo.getLastError()}` : !okM ? `Frame ${frame + 1}, one camera: ${mono.getLastError()}` : '';
+            const eS = poseErr(stereo.getPose(), gt[frame]), eM = poseErr(mono.getPose(), gt[frame]);
+            acc.n++; addAcc(acc.s, eS, msS, frame); addAcc(acc.m, eM, msM, frame);
+            hist[frame] = { s: eS, m: eM };
+            render(false, { l, r, eS, eM });
+            if (frame === N - 1) {
+                const sum = (A) => ({ meanT: +(A.t / N).toFixed(2), maxT: +A.tx.toFixed(2), meanAlong: +(A.a / N).toFixed(2),
+                    meanR: +(A.r / N).toFixed(2), maxR: +A.rx.toFixed(2), ms: +(A.ms / A.msn).toFixed(2) });
+                stats.loops.push({ cues: cueName(cues), mono: sum(acc.m), stereo: sum(acc.s) });
+                const L = stats.loops.at(-1);
+                $('aLast').textContent = `Last full loop (${L.cues}): left only ${L.mono.meanT.toFixed(1)} / ${L.mono.maxT.toFixed(1)} mm, stereo ${L.stereo.meanT.toFixed(1)} / ${L.stereo.maxT.toFixed(1)} mm (mean / max)`;
+                if (!$('loop').checked) pause();
+            }
+        }
+
+        // ---------- 4. drawing ----------
+        const ctxL = $('viewL').getContext('2d'), ctxR = $('viewR').getContext('2d'), hctx = $('hist').getContext('2d');
+        const ME_COLORS = ['#00e000', '#ff9800', '#ffd400', '#ff1744', '#e040fb', '#9e9e9e'];
+
+        function strokeLines(ctx, L, color, width, dash = []) {
+            ctx.save();
+            ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.setLineDash(dash);
+            ctx.beginPath();
+            for (let k = 0; k < L.length; k += 4) { ctx.moveTo(L[k], L[k + 1]); ctx.lineTo(L[k + 2], L[k + 3]); }
+            ctx.stroke();
+            ctx.restore();
+        }
+        function drawFeatures(ctx, feats) {
+            if ($('showMe').checked) {
+                const E = feats.edges;
+                for (let k = 0; k < E.length; k += 3) { ctx.fillStyle = ME_COLORS[Math.min(E[k + 2], 5)]; ctx.fillRect(E[k] - 1.5, E[k + 1] - 1.5, 3, 3); }
+            }
+            if ($('showKlt').checked) {
+                const K = feats.klt;
+                ctx.save(); ctx.strokeStyle = '#00d8ff'; ctx.lineWidth = 1.2; ctx.beginPath();
+                for (let k = 0; k < K.length; k += 3) { const x = K[k], y = K[k + 1]; ctx.moveTo(x - 3, y); ctx.lineTo(x + 3, y); ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3); }
+                ctx.stroke(); ctx.restore();
+            }
+        }
+        function banner(ctx, text, bad) {
+            ctx.save();
+            ctx.font = '500 14px Roboto, system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(0,0,0,.55)';
+            ctx.fillRect(8, 8, Math.min(ctx.canvas.width - 16, ctx.measureText(text).width + 16), 26);
+            ctx.fillStyle = bad ? '#ff8a80' : '#b9f6ca';
+            ctx.fillText(text, 16, 26, ctx.canvas.width - 32);
+            ctx.restore();
+        }
+        const countKept = (E) => { let k = 0; for (let i = 2; i < E.length; i += 3) if (E[i] === 0) k++; return k; };
+
+        function render(redraw, cur) {
+            if (redraw) cur = last; else last = cur;
+            const f = frames[frame];
+            let { l, r, eS, eM } = cur;
+            const P = stereo.getPose(), cMo = vpHomogeneousMatrix.fromArray(P);
+            const mL = stereo.getModelForDisplay(0, W, H, false).lines, mR = stereo.getModelForDisplay(1, W, H, false).lines;
+            const fL = stereo.getFeaturesForDisplay(0), fR = stereo.getFeaturesForDisplay(1);
+            let errS = stereo.getProjectionError(), errM = mono.getProjectionError(), est = false;
+            if (!cues.edge) {                           // ViSP computes it only with edges: estimate it here
+                errS = (jsProjectionError(l, mL) + jsProjectionError(r, mR)) / 2;
+                errM = jsProjectionError(l, mono.getModelForDisplay(W, H, false).lines);
+                est = true;
+            }
+            const lost = !(errS < LOST_DEG);
+
+            ctxL.drawImage(f.l, 0, 0, W, H);
+            ctxR.drawImage(f.r, 0, 0, W, H);
+            if ($('showGt').checked) {
+                const [gl, gr] = modelAt(gt[frame].flat(), l, r);
+                strokeLines(ctxL, gl, '#ff40c0', 1.5, [4, 4]); strokeLines(ctxR, gr, '#ff40c0', 1.5, [4, 4]);
+            }
+            if ($('showMono').checked) {               // the one-camera pose, drawn in both images
+                const [ml, mr] = modelAt(mono.getPose(), l, r);
+                strokeLines(ctxL, ml, '#ffab40', 2, [7, 5]); strokeLines(ctxR, mr, '#ffab40', 2, [7, 5]);
+            }
+            if ($('showModel').checked) { strokeLines(ctxL, mL, lost ? '#ff5252' : '#00e676', 2); strokeLines(ctxR, mR, lost ? '#ff5252' : '#00e676', 2); }
+            drawFeatures(ctxL, fL); drawFeatures(ctxR, fR);
+            if ($('showAxes').checked) { drawFrame(ctxL, cMo, camL, 0.04, 2); drawFrame(ctxR, c2Mc1.mul(cMo), camR, 0.04, 2); }
+            banner(ctxL, `frame ${frame + 1}/${N}   stereo off by ${eS.t.toFixed(1)} mm   left only ${eM.t.toFixed(1)} mm`, lost);
+            banner(ctxR, `right view   error ${est ? '≈' : ''}${errS.toFixed(1)}° (stereo, both images)`, lost);
+
+            // readouts
+            const mm = (v) => `${v.toFixed(1)} mm`, dg = (v) => `${v.toFixed(2)}°`;
+            $('mT').textContent = mm(eM.t); $('sT').textContent = mm(eS.t);
+            $('mA').textContent = mm(eM.a); $('sA').textContent = mm(eS.a);
+            $('mR').textContent = dg(eM.r); $('sR').textContent = dg(eS.r);
+            for (const [k, A] of [['m', acc.m], ['s', acc.s]]) {
+                $(k + 'Tm').textContent = mm(A.t / acc.n);
+                $(k + 'Tx').textContent = mm(A.tx);
+                $(k + 'Am').textContent = mm(A.a / acc.n);
+                $(k + 'Rm').textContent = `${(A.r / acc.n).toFixed(1)} / ${A.rx.toFixed(1)}°`;
+                $(k + 'Ms').textContent = A.msn ? `${(A.ms / A.msn).toFixed(1)} ms` : '–';
+            }
+            $('mP').textContent = `${est ? '≈ ' : ''}${errM.toFixed(1)}°`;
+            $('sP').textContent = `${est ? '≈ ' : ''}${errS.toFixed(1)}°`;
+            $('rFrame').textContent = `${frame + 1} / ${N}`;
+            $('rState').textContent = lost ? 'lost' : 'tracking OK';
+            $('rState').className = 'state ' + (lost ? 'lost' : 'ok');
+            $('rEdge').textContent = cues.edge ? `${countKept(fL.edges)} / ${countKept(fR.edges)} kept` : 'off';
+            $('rKlt').textContent = cues.klt ? `${fL.klt.length / 3} / ${fR.klt.length / 3}` : 'off';
+            const t = cMo.getTranslationVector(), tu = cMo.getThetaUVector();
+            $('rT').textContent = Array.from(t, (v) => (v * 1000).toFixed(1)).join(', ');
+            $('rR').textContent = Array.from(tu, (v) => vpMath.deg(v).toFixed(1)).join(', ');
+            $('rD').textContent = (Math.hypot(t[0], t[1], t[2]) * 1000).toFixed(1);
+            drawHist();
+        }
+
+        // error of every frame tracked in this loop: solid = position error, thin = part along the line of sight
+        function drawHist() {
+            const w = hctx.canvas.width, h = hctx.canvas.height;
+            const css = getComputedStyle(document.documentElement);
+            let top = 10;
+            for (const e of hist) if (e) top = Math.max(top, e.m.t, e.s.t);
+            top = top <= 10 ? 10 : top <= 20 ? 20 : top <= 40 ? 40 : top <= 80 ? 80 : 160;
+            $('histScale').textContent = `0–${top} mm, frames 1–${N}`;
+            hctx.clearRect(0, 0, w, h);
+            hctx.fillStyle = css.getPropertyValue('--surface-container');
+            hctx.fillRect(0, 0, w, h);
+            const x = (i) => 6 + i / (N - 1) * (w - 12), y = (v) => h - 6 - Math.min(v, top) / top * (h - 16);
+            hctx.strokeStyle = css.getPropertyValue('--outline'); hctx.lineWidth = 1; hctx.setLineDash([6, 6]);
+            for (let g = 1; g < 4; g++) { hctx.beginPath(); hctx.moveTo(0, y(top * g / 4)); hctx.lineTo(w, y(top * g / 4)); hctx.stroke(); }
+            hctx.setLineDash([]);
+            const line = (key, field, color, width) => {
+                hctx.strokeStyle = color; hctx.lineWidth = width; hctx.lineJoin = 'round'; hctx.beginPath();
+                let on = false;
+                hist.forEach((e, i) => { if (!e) return; const v = e[key][field]; if (on) hctx.lineTo(x(i), y(v)); else { hctx.moveTo(x(i), y(v)); on = true; } });
+                hctx.stroke();
+            };
+            const green = css.getPropertyValue('--success') || '#2e7d32';
+            line('m', 'a', '#ffb74d', 1.5); line('s', 'a', green, 1.5);
+            hctx.globalAlpha = 1;
+            line('m', 't', '#e65100', 3.5); line('s', 't', green, 3.5);
+            hctx.fillStyle = css.getPropertyValue('--on-surface-variant');
+            hctx.font = '20px Roboto, system-ui, sans-serif';
+            hctx.fillText(`${top} mm`, 10, 26);
+            if (frame >= 0) { hctx.fillStyle = css.getPropertyValue('--on-surface'); hctx.fillRect(x(frame) - 1, 0, 2, h); }
+        }
+
+        // Projection error estimate when the edge tracker is off (ViSP computes it only for edges): mean angle
+        // between each visible model edge's normal and the image gradient at sample points every 5 px, ignoring
+        // flat pixels. Close to ViSP's value, but not identical. Reads the green channel of the RGBA pixels.
+        function jsProjectionError(px, lines, stepPx = 5) {
+            let sum = 0, cnt = 0;
+            for (let k = 0; k < lines.length; k += 4) {
+                const x1 = lines[k], y1 = lines[k + 1], x2 = lines[k + 2], y2 = lines[k + 3];
+                const len = Math.hypot(x2 - x1, y2 - y1);
+                if (len < 10) continue;
+                const nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+                for (let s = stepPx; s < len - stepPx; s += stepPx) {
+                    const x = Math.round(x1 + (x2 - x1) * s / len), y = Math.round(y1 + (y2 - y1) * s / len);
+                    if (x < 3 || y < 3 || x >= W - 3 || y >= H - 3) continue;
+                    let gx = 0, gy = 0;
+                    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+                        const v = px[4 * ((y + dy) * W + x + dx) + 1];
+                        gx += Math.sign(dx) * (3 - Math.abs(dy)) * v;
+                        gy += Math.sign(dy) * (3 - Math.abs(dx)) * v;
+                    }
+                    const m = Math.hypot(gx, gy);
+                    if (m < 100) continue;
+                    sum += vpMath.deg(Math.acos(Math.min(1, Math.abs(gx * nx + gy * ny) / m)));
+                    cnt++;
+                }
+            }
+            return cnt ? sum / cnt : 90;
+        }
+
+        // ---------- 5. controls ----------
+        function play() {
+            playing = true;
+            $('play').textContent = 'Pause';
+            if (frame === N - 1 && !$('loop').checked) restart();
+            lastTick = 0;
+            timer = requestAnimationFrame(tick);
+        }
+        function pause() {
+            playing = false;
+            $('play').textContent = 'Play';
+            cancelAnimationFrame(timer);
+        }
+        function tick(now) {
+            if (!playing) return;
+            const fps = +$('fps').value;
+            if (!fps || now - lastTick >= 1000 / fps - 2) { lastTick = now; step(); }
+            if (playing) timer = requestAnimationFrame(tick);
+        }
+        function enforceCues() {
+            $('cueEdge').disabled = !$('cueKlt').checked;
+            $('cueKlt').disabled = !$('cueEdge').checked;
+        }
+        $('play').onclick = () => (playing ? pause() : play());
+        $('step').onclick = () => { pause(); step(); };
+        $('restart').onclick = () => restart();
+        for (const id of ['cueEdge', 'cueKlt']) $(id).addEventListener('change', () => { enforceCues(); restart(); });
+        for (const id of ['showModel', 'showMono', 'showMe', 'showKlt', 'showAxes', 'showGt'])
+            $(id).addEventListener('change', () => { if (frame >= 0) render(true); });
+
+        // ---------- 6. live cameras: a box, with two webcams (stereo) or one (mono) ----------
+        // Two video inputs: each chosen by deviceId, the right one assumed parallel to the left one at the given
+        // baseline (c2Mc1 = translation of -baseline along x), intrinsics from the field of view. The user clicks 4
+        // corners of the box in the left image, vpPose gives c1Mo, then StereoMbtTracker tracks edges + KLT in both
+        // images. One video input: the same with MbtTracker and that camera only.
+        const LOST_FRAMES = 8;
+        const CORNER_SIGNS = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+        const INIT_CORNERS = [[4, 'top front left'], [5, 'top front right'], [6, 'top back right'], [0, 'bottom front left']];
+        const live = { on: false, stereo: false, srcL: null, srcR: null, W: 0, H: 0, srcW: 0, srcH: 0, cam: null,
+            tracker: null, pose: null, procL: null, procR: null, rgbaL: null, rgbaR: null, mode: 'init', clicks: [],
+            frozen: false, lostRun: 0, n: 0, lastStamp: -1, raf: 0, msg: '', ms: NaN, err: NaN, fit: NaN, box: null,
+            wasPlaying: false, devices: [] };
+        window.__live = live;
+        const lctxL = $('liveL').getContext('2d'), lctxR = $('liveR').getContext('2d');
+
+        function boxCorner(i, b = live.box) {
+            const [sx, sy, sz] = CORNER_SIGNS[i];
+            return [sx * b.w / 2, sy * b.d / 2, sz * b.h];
+        }
+        function writeBoxModel() {
+            const cm = (id, def) => Math.min(200, Math.max(1, +$(id).value || def)) / 100;
+            live.box = { w: cm('boxW', 30), h: cm('boxH', 11), d: cm('boxD', 18) };
+            const pts = CORNER_SIGNS.map((_, i) => boxCorner(i).map((v) => v.toFixed(5)).join(' '));
+            V.FS.mkdirTree('/box');
+            V.FS.writeFile('/box/box.cao', ['V1', '# box generated by the page (metres)', '8', ...pts, '0', '0',
+                '6', '4 0 3 2 1', '4 4 5 6 7', '4 0 1 5 4', '4 3 7 6 2', '4 0 4 7 3', '4 1 2 6 5', '0', '0', ''].join('\n'));
+            const step = Math.max(4, Math.round(Math.min(live.box.w, live.box.h, live.box.d) * 60));
+            V.FS.writeFile('/box/box.xml', `<?xml version="1.0"?>
+<conf>
+  <ecm><mask><size>5</size><nb_mask>180</nb_mask></mask><range><tracking>12</tracking></range>
+    <contrast><edge_threshold_type>1</edge_threshold_type><edge_threshold>20</edge_threshold><mu1>0.5</mu1><mu2>0.5</mu2></contrast>
+    <sample><step>${step}</step></sample></ecm>
+  <klt><mask_border>5</mask_border><max_features>300</max_features><window_size>5</window_size><quality>0.01</quality>
+    <min_distance>8</min_distance><harris>0.01</harris><size_block>3</size_block><pyramid_lvl>3</pyramid_lvl></klt>
+  <face><angle_appear>70</angle_appear><angle_disappear>80</angle_disappear><near_clipping>0.05</near_clipping>
+    <far_clipping>5</far_clipping><fov_clipping>1</fov_clipping></face>
+</conf>
+`);
+        }
+
+        async function openSource(deviceId) {
+            const video = { width: { ideal: 640 }, height: { ideal: 480 } };
+            if (deviceId) video.deviceId = { exact: deviceId };
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+            const el = document.createElement('video');
+            el.muted = true; el.playsInline = true; el.srcObject = stream;
+            await el.play();
+            if (!el.videoWidth) await new Promise((res) => el.addEventListener('loadedmetadata', res, { once: true }));
+            return { get width() { return el.videoWidth; }, get height() { return el.videoHeight; },
+                stamp: () => el.currentTime,
+                draw: (c, w, h) => c.drawImage(el, 0, 0, w, h),
+                stop: () => { stream.getTracks().forEach((t) => t.stop()); el.srcObject = null; } };
+        }
+        function cameraErrorText(e) {
+            const n = e?.name || '';
+            if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError')
+                return 'Camera access was not allowed. Allow the camera for this site (usually the camera icon in the address bar), then click Use cameras again.';
+            if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError')
+                return 'No camera was found. Connect a webcam and try again; the sample sequence keeps working.';
+            if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError')
+                return 'A camera could not start; another app may be using it, or the USB bus cannot carry two cameras at once. Close other apps or pick other cameras.';
+            if (n === 'NoMediaDevices')
+                return 'This browser does not offer camera access here. Open the page over https (or localhost) in a current browser.';
+            return `The camera could not start (${n || e?.message || 'unknown error'}).`;
+        }
+
+        function setupSize() {
+            const s0 = live.srcL;
+            live.srcW = s0.width; live.srcH = s0.height;
+            const s = Math.min(1, 640 / Math.max(live.srcW, live.srcH));
+            live.W = Math.round(live.srcW * s); live.H = Math.round(live.srcH * s);
+            live.procL = new OffscreenCanvas(live.W, live.H).getContext('2d', { willReadFrequently: true });
+            live.procR = new OffscreenCanvas(live.W, live.H).getContext('2d', { willReadFrequently: true });
+            for (const c of ['liveL', 'liveR']) { $(c).width = live.W; $(c).height = live.H; }
+            setupCamera('Click the corners to start tracking.');
+        }
+        function setupCamera(msg) {
+            const fov = Math.min(150, Math.max(20, +$('liveFov').value || 60));
+            const px = live.W / 2 / Math.tan(vpMath.rad(fov) / 2);
+            live.cam = new vpCameraParameters(px, px, live.W / 2, live.H / 2);
+            $('lSize').textContent = `${live.W} × ${live.H}` + (live.W !== live.srcW ? ` (from ${live.srcW} × ${live.srcH})` : '');
+            $('lPx').textContent = `${px.toFixed(1)}, ${(live.W / 2).toFixed(1)}, ${(live.H / 2).toFixed(1)}`;
+            beginInit(msg);
+        }
+        function newLiveTracker() {
+            live.tracker?.delete();
+            const k = live.cam, K = [k.get_px(), k.get_py(), k.get_u0(), k.get_v0()];
+            let t;
+            if (live.stereo) {
+                t = new V.StereoMbtTracker();
+                ok(t, t.setTrackerType(true, true), 'setTrackerType');
+                ok(t, t.loadConfigXml('/box/box.xml', ''), 'loadConfigXml');
+                ok(t, t.setCameras(K, K), 'setCameras');
+                const b = Math.min(100, Math.max(1, +$('liveBase').value || 10)) / 100;
+                ok(t, t.setCameraTransformation([1, 0, 0, -b, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 'setCameraTransformation');
+            } else {
+                t = new V.MbtTracker();
+                ok(t, t.setTrackerType(true, true, false, false), 'setTrackerType');
+                ok(t, t.loadConfigXml('/box/box.xml', ''), 'loadConfigXml');
+                t.setCamera(...K);
+            }
+            ok(t, t.loadModel('/box/box.cao'), 'loadModel');
+            live.tracker = t;
+        }
+        function beginInit(msg) {
+            live.mode = 'init'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
+            updateInitUi();
+        }
+        // pose from the 4 clicked corners (not coplanar): Dementhon refined by virtual visual servoing
+        function poseFromClicks(clicks) {
+            const k = live.cam;
+            const p = live.pose ??= new V.Pose();
+            p.setCamera(k.get_px(), k.get_py(), k.get_u0(), k.get_v0());
+            if (!p.setPoints(INIT_CORNERS.flatMap(([i]) => boxCorner(i)), clicks.flat(), true)) return { ok: false, msg: p.getLastError() };
+            let best = null;
+            for (const m of ['DEMENTHON_VIRTUAL_VS', 'DEMENTHON_LAGRANGE_VIRTUAL_VS']) {
+                const r = p.compute(m);
+                if (!r.ok) continue;
+                const M = r.cMo;
+                const inFront = INIT_CORNERS.every(([i]) => { const X = boxCorner(i); return M[8] * X[0] + M[9] * X[1] + M[10] * X[2] + M[11] > 0.05; });
+                if (inFront && (!best || r.rmsPx < best.rmsPx)) best = r;
+            }
+            if (!best) return { ok: false, msg: 'No pose fits these clicks (the box would be behind the camera). Check the click order and click again.' };
+            if (!(best.rmsPx < Math.max(8, live.W / 50)))
+                return { ok: false, msg: `The clicks do not fit the box (${best.rmsPx.toFixed(1)} px off). Check the order, the box size and the field of view, then click again.` };
+            return best;
+        }
+        function addClick(u, v) {
+            if (!live.on || live.mode !== 'init') return;
+            live.frozen = true;
+            live.clicks.push([u, v]);
+            live.msg = '';
+            if (live.clicks.length < INIT_CORNERS.length) { updateInitUi(); drawLive(); return; }
+            const r = poseFromClicks(live.clicks);
+            if (!r.ok) { beginInit(r.msg); drawLive(); return; }
+            try {
+                newLiveTracker();
+                const M = Array.from(r.cMo);
+                const res = live.stereo ? live.tracker.initFromPose(live.rgbaL, live.rgbaR, live.W, live.H, M)
+                    : live.tracker.initFromPose(live.rgbaL, live.W, live.H, M);
+                if (!res) throw new Error(live.tracker.getLastError());
+            } catch (e) { console.error(e); beginInit('Tracker set-up failed: ' + e.message); return; }
+            live.fit = r.rmsPx; live.err = NaN; live.ms = NaN;
+            live.mode = 'track'; live.frozen = false; live.clicks = []; live.lostRun = 0; live.n = 0;
+            updateInitUi();
+            drawLive();
+        }
+
+        function liveStep() {
+            if (!live.srcL) return;
+            if (live.srcL.width && (live.srcL.width !== live.srcW || live.srcL.height !== live.srcH)) setupSize();
+            if (live.frozen) return;
+            const st = live.srcL.stamp();
+            if (st === live.lastStamp) return;
+            live.lastStamp = st;
+            live.srcL.draw(live.procL, live.W, live.H);
+            live.rgbaL = live.procL.getImageData(0, 0, live.W, live.H).data;
+            if (live.stereo) {
+                live.srcR.draw(live.procR, live.W, live.H);      // scaled to the left image size
+                live.rgbaR = live.procR.getImageData(0, 0, live.W, live.H).data;
+            }
+            if (live.mode === 'track') {
+                const t0 = performance.now();
+                const res = live.stereo ? live.tracker.track(live.rgbaL, live.rgbaR, live.W, live.H) : live.tracker.track(live.rgbaL, live.W, live.H);
+                live.ms = performance.now() - t0;
+                live.n++;
+                const err = live.tracker.getProjectionError(), M = live.tracker.getPose();
+                const sane = M.every(Number.isFinite) && M[11] > 0.05 && M[11] < 5;
+                live.err = err;
+                live.lostRun = (!res || !sane || !(err < LOST_DEG)) ? live.lostRun + 1 : 0;
+                if (live.lostRun >= LOST_FRAMES) beginInit('Tracking lost: click the corners again.');
+            }
+            drawLive();
+        }
+        live.step = liveStep;
+        function liveTick() {
+            if (!live.on) return;
+            live.raf = requestAnimationFrame(liveTick);
+            try { liveStep(); } catch (e) { console.error(e); stopCameras('Live tracking stopped: ' + e.message); }
+        }
+
+        const CLICK_COLORS = ['#ff5252', '#ffd740', '#40c4ff', '#69f0ae'];
+        function drawLive() {
+            const k = live.cam;
+            lctxL.drawImage(live.procL.canvas, 0, 0);
+            if (live.stereo) lctxR.drawImage(live.procR.canvas, 0, 0);
+            let text, bad = false;
+            if (live.mode === 'track') {
+                const t = live.tracker, cMo = vpHomogeneousMatrix.fromArray(t.getPose());
+                const shaky = live.lostRun > 0, color = shaky ? '#ff5252' : '#00e676';
+                const views = live.stereo ? [[lctxL, 0], [lctxR, 1]] : [[lctxL, -1]];
+                let feat = [];
+                for (const [c, i] of views) {
+                    const L = i < 0 ? t.getModelForDisplay(live.W, live.H, false).lines : t.getModelForDisplay(i, live.W, live.H, false).lines;
+                    strokeLines(c, L, color, 2);
+                    const F = i < 0 ? t.getFeaturesForDisplay() : t.getFeaturesForDisplay(i);
+                    drawFeatures(c, F);
+                    feat.push(`${countKept(F.edges)} edges, ${F.klt.length / 3} KLT`);
+                }
+                drawFrame(lctxL, cMo, k, Math.min(live.box.w, live.box.d) / 2, 2);
+                if (live.stereo) {
+                    const b = Math.min(100, Math.max(1, +$('liveBase').value || 10)) / 100;
+                    drawFrame(lctxR, vpHomogeneousMatrix.fromArray([1, 0, 0, -b, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]).mul(cMo), k, Math.min(live.box.w, live.box.d) / 2, 2);
+                }
+                const tr = cMo.getTranslationVector(), fresh = !Number.isFinite(live.err);
+                $('lErr').textContent = fresh ? '–' : `${live.err.toFixed(1)}°`;
+                $('lMs').textContent = fresh ? '–' : `${live.ms.toFixed(1)} ms`;
+                $('lFeat').textContent = feat.join(' | ');
+                $('lD').textContent = (Math.hypot(tr[0], tr[1], tr[2]) * 1000).toFixed(0);
+                $('lFit').textContent = `${live.fit.toFixed(1)} px`;
+                bad = shaky;
+                text = fresh ? 'initialised: move slowly' : shaky ? `unsure (${live.lostRun}/${LOST_FRAMES})   error ${live.err.toFixed(1)}°` : `tracking   error ${live.err.toFixed(1)}°`;
+                $('lState').textContent = shaky ? 'unsure' : 'tracking OK';
+                $('lState').className = 'state ' + (shaky ? 'lost' : 'ok');
+            } else {
+                live.clicks.forEach(([u, v], i) => {
+                    const c = lctxL;
+                    c.save();
+                    c.fillStyle = CLICK_COLORS[i]; c.strokeStyle = '#000'; c.lineWidth = 2;
+                    c.beginPath(); c.arc(u, v, 6, 0, 2 * Math.PI); c.fill(); c.stroke();
+                    c.font = '600 13px Roboto, system-ui, sans-serif'; c.fillStyle = '#fff';
+                    c.strokeText(String(i + 1), u + 9, v - 7); c.fillText(String(i + 1), u + 9, v - 7);
+                    c.restore();
+                });
+                bad = /lost|not|No pose|failed/.test(live.msg);
+                text = `click ${live.clicks.length + 1}/4: ${INIT_CORNERS[live.clicks.length][1]} corner` + (live.frozen ? '   (image frozen)' : '');
+                $('lState').textContent = live.msg.startsWith('Tracking lost') ? 'lost' : 'waiting for clicks';
+                $('lState').className = 'state' + (live.msg.startsWith('Tracking lost') ? ' lost' : '');
+            }
+            banner(lctxL, text, bad);
+            if (live.mode === 'init' && live.msg) {
+                const c = lctxL;
+                c.save();
+                c.font = '500 13px Roboto, system-ui, sans-serif';
+                c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, live.H - 34, live.W - 16, 26);
+                c.fillStyle = '#ffd180'; c.fillText(live.msg, 16, live.H - 16, live.W - 32);
+                c.restore();
+            }
+        }
+
+        // the small diagram: the box in an oblique view (front face towards you), the corner to click ringed
+        function updateInitUi() {
+            const tracking = live.mode === 'track';
+            $('liveUndo').disabled = tracking || !live.clicks.length;
+            const i = live.clicks.length;
+            $('initText').innerHTML = tracking ? 'Tracking. Click <b>Re-initialise</b> to click the corners again.'
+                : (live.msg ? `<span style="color:var(--error)">${live.msg}</span><br>` : '') +
+                  `Click corner <b>${i + 1} of 4</b>: the <b>${INIT_CORNERS[i][1]}</b> corner of the box, in the left image.`;
+            const b = live.box, c = $('initDiagram').getContext('2d');
+            const css = getComputedStyle(document.documentElement);
+            const ink = css.getPropertyValue('--on-surface-variant') || '#555';
+            const S = 150 / Math.max(b.w + 0.5 * b.d, b.h + 0.5 * b.d), ox = 110 - S * (b.w + 0.45 * b.d) / 2, oy = 200;
+            const P = (X) => [ox + S * (X[0] + b.w / 2 + 0.45 * (X[1] + b.d / 2)), oy - S * (X[2] + 0.35 * (X[1] + b.d / 2)) - 10];
+            const face = (idx, fill) => {
+                c.fillStyle = fill; c.strokeStyle = '#4e342e'; c.lineWidth = 1.5;
+                c.beginPath(); idx.forEach((j, m) => (m ? c.lineTo : c.moveTo).call(c, ...P(boxCorner(j)))); c.closePath(); c.fill(); c.stroke();
+            };
+            c.clearRect(0, 0, 220, 220);
+            face([4, 5, 6, 7], '#e0b77e'); face([1, 2, 6, 5], '#b8874f'); face([0, 1, 5, 4], '#cf9f62');
+            c.fillStyle = '#4e342e'; c.font = '12px Roboto, system-ui, sans-serif';
+            const f = P([0, -b.d / 2, b.h / 2]);
+            c.fillText('front', f[0] - 14, f[1] + 4);
+            INIT_CORNERS.forEach(([j], m) => {
+                const [x, y] = P(boxCorner(j));
+                c.save();
+                if (!tracking && m === i) {
+                    c.strokeStyle = css.getPropertyValue('--primary') || '#1a73e8';
+                    c.lineWidth = 3; c.beginPath(); c.arc(x, y, 11, 0, 2 * Math.PI); c.stroke();
+                }
+                c.fillStyle = tracking || m < i ? '#2e7d32' : '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1.5;
+                c.beginPath(); c.arc(x, y, 6, 0, 2 * Math.PI); c.fill(); c.stroke();
+                c.fillStyle = ink; c.font = '600 12px Roboto, system-ui, sans-serif';
+                c.fillText(String(m + 1), x + (j === 4 || j === 0 ? -16 : 10), y + (j < 4 ? 14 : -6));
+                c.restore();
+            });
+            c.fillStyle = ink; c.font = '11px Roboto, system-ui, sans-serif';
+            c.fillText(`${(b.w * 100).toFixed(0)} × ${(b.h * 100).toFixed(0)} × ${(b.d * 100).toFixed(0)} cm (w × h × d)`, 8, 14);
+        }
+
+        // open the chosen device(s); two different video inputs = stereo, otherwise mono
+        async function openSources() {
+            live.srcL?.stop(); live.srcR?.stop(); live.srcL = live.srcR = null;
+            const idL = $('devL').value, idR = $('devR').value;
+            live.stereo = live.devices.length >= 2 && idR && idR !== idL;
+            live.srcL = await openSource(idL);
+            if (live.stereo) live.srcR = await openSource(idR);
+            $('liveRFig').hidden = !live.stereo;
+            $('devRWrap').hidden = $('baseWrap').hidden = live.devices.length < 2;
+            $('lMode').textContent = live.stereo ? 'stereo (StereoMbtTracker)' : 'one camera (MbtTracker)';
+            $('liveNote').textContent = live.devices.length < 2
+                ? 'Only one camera was found. Stereo tracking needs two video inputs, for example two USB webcams fixed side by side on a bar (a phone usually offers only one camera at a time to a web page). Below, the box is tracked with this one camera, as on the toy car page.'
+                : live.stereo ? 'Two cameras: the box is tracked in both images with one pose. Fix the cameras rigidly side by side, pointing the same way, and set the distance between them.'
+                : 'The same camera is chosen for left and right: tracking with that camera only. Pick a different right camera for stereo.';
+            live.lastStamp = -1; live.srcW = 0;
+            setupSize();
+        }
+        async function startCameras() {
+            $('camStart').disabled = true;
+            $('camErr').className = 'info';
+            $('camErr').textContent = 'Asking for camera access…';
+            try {
+                if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { name: 'NoMediaDevices' });
+                // ask once (device labels and ids are only listed after access was granted), then list the cameras
+                const probeStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+                probeStream.getTracks().forEach((t) => t.stop());
+                live.devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+                if (!live.devices.length) throw Object.assign(new Error('none'), { name: 'NotFoundError' });
+                for (const id of ['devL', 'devR'])
+                    $(id).innerHTML = live.devices.map((d, i) => `<option value="${d.deviceId}">${(d.label || `Camera ${i + 1}`).replace(/[<>&"]/g, '')}</option>`).join('');
+                if (live.devices.length >= 2) $('devR').selectedIndex = 1;
+                writeBoxModel();
+                await openSources();
+            } catch (e) {
+                live.srcL?.stop(); live.srcR?.stop(); live.srcL = live.srcR = null;
+                $('camErr').className = ''; $('camErr').textContent = cameraErrorText(e); $('camStart').disabled = false; return;
+            }
+            if (document.hidden) { stopSources(); $('camStart').disabled = false; $('camErr').textContent = ''; return; }
+            $('camErr').textContent = '';
+            live.wasPlaying = playing;
+            pause();
+            for (const id of ['playBar', 'cueBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = true;
+            $('liveSection').hidden = false;
+            live.on = true;
+            liveTick();
+        }
+        function stopSources() { live.srcL?.stop(); live.srcR?.stop(); live.srcL = live.srcR = null; }
+        function stopCameras(msg = '') {
+            if (!live.on) return;
+            live.on = false;
+            cancelAnimationFrame(live.raf);
+            stopSources();
+            live.tracker?.delete(); live.tracker = null;
+            for (const id of ['playBar', 'cueBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = false;
+            $('liveSection').hidden = true;
+            $('camStart').disabled = false;
+            $('camErr').className = 'info';
+            $('camErr').textContent = msg;
+            if (live.wasPlaying) play();
+        }
+        async function changeDevices() {
+            try { await openSources(); }
+            catch (e) { stopCameras(cameraErrorText(e)); }
+        }
+
+        $('camStart').onclick = startCameras;
+        $('camStop').onclick = () => stopCameras();
+        $('liveReinit').onclick = () => { beginInit(''); drawLive(); };
+        $('liveUndo').onclick = () => { live.clicks.pop(); if (!live.clicks.length) live.frozen = false; updateInitUi(); drawLive(); };
+        $('devL').addEventListener('change', changeDevices);
+        $('devR').addEventListener('change', changeDevices);
+        $('liveFov').addEventListener('change', () => { if (live.on) { setupCamera('Field of view changed: click the corners again.'); drawLive(); } });
+        $('liveBase').addEventListener('change', () => { if (live.on) { beginInit('Baseline changed: click the corners again.'); drawLive(); } });
+        for (const id of ['boxW', 'boxH', 'boxD'])
+            $(id).addEventListener('change', () => { if (live.on) { writeBoxModel(); beginInit('Box size changed: click the corners again.'); drawLive(); } });
+        $('liveL').addEventListener('click', (e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            addClick((e.clientX - r.left) * live.W / r.width, (e.clientY - r.top) * live.H / r.height);
+        });
+        for (const id of ['showMe', 'showKlt']) $(id).addEventListener('change', () => { if (live.on && live.procL) drawLive(); });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && live.on) stopCameras('The cameras were stopped because the page was hidden. Click Use cameras to start again.');
+        });
+        window.addEventListener('pagehide', () => stopCameras());
+
+        enforceCues();
+        restart();
+        for (const b of ['play', 'step', 'restart']) $(b).disabled = false;
+        $('camStart').disabled = false;
+        status.textContent = 'ViSP ready (WebAssembly)';
+        // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
+        const stopAt = +new URLSearchParams(location.search).get('frame');
+        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        else play();
+    </script>
+</body>
+
+</html>

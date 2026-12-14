@@ -1,0 +1,62 @@
+{
+  "name": "Cross-shaped block (rendered)",
+  "frames": 240,
+  "fps": 30,
+  "video": "video.mp4",
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 600,
+    "fy": 600,
+    "cx": 320,
+    "cy": 240,
+    "distortion": null,
+    "dir": "frames",
+    "ext": "jpg",
+    "format": "8-bit sRGB JPEG, NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i"
+  },
+  "init_cMo": [
+    [
+      0.668915558,
+      0.743338296,
+      -0.000393222,
+      -0.008491221
+    ],
+    [
+      0.613586056,
+      -0.552452514,
+      -0.564188241,
+      0.005778204
+    ],
+    [
+      -0.419599962,
+      0.377153017,
+      -0.825646095,
+      0.357075039
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ]
+  ],
+  "init_cMo_note": "ground-truth pose of frame 0",
+  "gt_poses": "gt_poses.json",
+  "model": {
+    "dir": "model",
+    "cao": "cross.cao",
+    "init": "cross.init",
+    "config_color": "cross.xml"
+  },
+  "object": {
+    "outline_m": 0.08,
+    "thickness_m": 0.019,
+    "notch_width_m": 0.02,
+    "notch_depth_m": 0.015,
+    "frame": "origin at the block centre, z up, top face at z = +0.0095 m"
+  },
+  "printable_template": "cross_template.pdf",
+  "generator": "this repository",
+  "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
+}

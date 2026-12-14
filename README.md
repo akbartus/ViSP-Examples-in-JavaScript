@@ -1,6 +1,6 @@
 # ViSP JavaScript Examples
 
-Ten browser demos of [ViSP](https://visp.inria.fr)'s tracking and visual-servoing methods: plain HTML and JavaScript, with ViSP compiled to WebAssembly.
+Thirteen browser demos of [ViSP](https://visp.inria.fr)'s tracking and visual-servoing methods: plain HTML and JavaScript, with ViSP compiled to WebAssembly.
 
 > [!NOTE]
 > These examples are for learning: they show how ViSP's tracking and visual-servoing methods work. This is an unofficial port; ViSP is developed by Inria. Before reusing anything, check the licences of the code, models and media in [CREDITS.md](CREDITS.md).
@@ -17,12 +17,17 @@ Every demo has a full page and a minimal barebones version (`index.barebones.htm
 
 <table>
 <tr>
-<td align="center"><a href="castle_tracking/index.html"><img src="thumbs/castle_tracking__index.jpg" width="260" alt="Castle tracking"><br>Castle tracking (RGB-D)</a></td>
-<td align="center"><a href="brick_square_tracking/index.html"><img src="thumbs/brick_square_tracking__index.jpg" width="260" alt="Toy-brick square tracking"><br>Toy-brick square tracking</a></td>
-<td align="center"><a href="box_tracking/index.html"><img src="thumbs/box_tracking__index.jpg" width="260" alt="Box tracking with automatic start"><br>Box tracking with automatic start</a></td>
+<td align="center"><a href="cross_tracking/index.html"><img src="thumbs/cross_tracking__index.jpg" width="260" alt="Markerless 3D model-based tracking"><br>Markerless 3D model-based tracking</a></td>
+<td align="center"><a href="stereo_tracking/index.html"><img src="thumbs/stereo_tracking__index.jpg" width="260" alt="Stereo tracking"><br>Stereo tracking</a></td>
+<td align="center"><a href="rbt_tracking/index.html"><img src="thumbs/rbt_tracking__index.jpg" width="260" alt="Render-based tracking"><br>Render-based tracking (RBT)</a></td>
 </tr>
 <tr>
+<td align="center"><a href="castle_tracking/index.html"><img src="thumbs/castle_tracking__index.jpg" width="260" alt="Castle tracking"><br>Castle tracking (RGB-D)</a></td>
 <td align="center"><a href="car_rgbd_tracking/index.html"><img src="thumbs/car_rgbd_tracking__index.jpg" width="260" alt="Toy car tracking"><br>Toy car tracking (RGB-D, rendered)</a></td>
+<td align="center"><a href="brick_square_tracking/index.html"><img src="thumbs/brick_square_tracking__index.jpg" width="260" alt="Toy-brick square tracking"><br>Toy-brick square tracking</a></td>
+</tr>
+<tr>
+<td align="center"><a href="box_tracking/index.html"><img src="thumbs/box_tracking__index.jpg" width="260" alt="Box tracking with automatic start"><br>Box tracking with automatic start</a></td>
 </tr>
 </table>
 
@@ -60,7 +65,7 @@ Printable targets for the webcam mode:
 
 ## How it works
 
-- ViSP's C++ code runs as WebAssembly, shipped as one file, `wasm/visp_mbt.js` (about 4 MB).
+- ViSP's C++ code runs as WebAssembly: `wasm/visp_mbt.js` (about 4 MB) for most demos and `wasm/visp_rbt.js` (about 1.4 MB) for the render-based tracker, whose renders are drawn with WebGL2.
 - Each page loads that file and calls it from plain JavaScript.
 - Small JavaScript helpers (camera model, maths, CAD model, drawing) are in `visp/`.
 - Sample data (rendered video sequences, models, the castle sequence) is in `data/`.

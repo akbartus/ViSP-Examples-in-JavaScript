@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Written for this repository.
+# 3D points (object frame, metres) to click in this order for a manual initialisation:
+# the four outer corners of the top face, counter-clockwise seen from above.
+4
+-0.04 -0.04 0.0095   # corner 1 of the top face
+ 0.04 -0.04 0.0095   # corner 2 of the top face (next corner, counter-clockwise)
+ 0.04  0.04 0.0095   # corner 3 of the top face
+-0.04  0.04 0.0095   # corner 4 of the top face

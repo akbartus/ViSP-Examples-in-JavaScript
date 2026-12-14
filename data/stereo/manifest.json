@@ -1,0 +1,99 @@
+{
+  "name": "Toy car stereo (rendered)",
+  "frames": 200,
+  "fps": 30.0,
+  "video": "video_side_by_side.mp4",
+  "video_note": "left | right side by side, 1280x480, H.264 (preview only; the demo uses the JPEGs)",
+  "format": "8-bit sRGB JPEG, NNNN.jpg from 0000; pixel (j,i) centre at u=j, v=i; pinhole, no distortion",
+  "left": {
+    "width": 640,
+    "height": 480,
+    "fx": 600.0,
+    "fy": 600.0,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion": null,
+    "dir": "left",
+    "ext": "jpg"
+  },
+  "right": {
+    "width": 640,
+    "height": 480,
+    "fx": 610.0,
+    "fy": 610.0,
+    "cx": 316.0,
+    "cy": 244.0,
+    "distortion": null,
+    "dir": "right",
+    "ext": "jpg"
+  },
+  "baseline_m": 0.1,
+  "convergence_m": 0.4,
+  "c2Mc1": [
+    [
+      0.969230769,
+      0.0,
+      0.246153846,
+      -0.099227788
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      -0.246153846,
+      0.0,
+      0.969230769,
+      0.012403473
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "c2Mc1_note": "X_right = c2Mc1 * X_left (ViSP's cRightMcLeft): right camera 10 cm to the right of the left one on the bar, both toed in towards a point 40 cm in front of the bar centre",
+  "init_cMo": [
+    [
+      0.722318851,
+      0.686666867,
+      0.082122423,
+      -0.016485512
+    ],
+    [
+      0.502949129,
+      -0.440097653,
+      -0.743879177,
+      0.023937138
+    ],
+    [
+      -0.474655298,
+      0.578621353,
+      -0.663249333,
+      0.46587627
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "init_cMo_note": "ground-truth left-camera pose of frame 0",
+  "gt_poses": "gt_poses.json",
+  "model": {
+    "dir": "../car/model",
+    "cao": "car.cao",
+    "parts_dir": "car_parts",
+    "parts": [
+      "wheel.cao"
+    ],
+    "config_dir": "model",
+    "config_left": "car_left.xml",
+    "config_right": "car_right.xml"
+  },
+  "licence": "GPL-3.0-or-later (part of this repository; own procedural content only)"
+}
