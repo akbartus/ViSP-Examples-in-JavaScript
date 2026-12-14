@@ -129,6 +129,6 @@
     ]
   ],
   "gt_poses": "gt_poses.json",
-  "generator": "tools/asset_generators/blob_tt_gen.py",
+  "generator": "this repository",
   "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
 }

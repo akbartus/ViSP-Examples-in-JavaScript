@@ -95,6 +95,6 @@
       ]
     }
   ],
-  "generator": "tools/asset_generators/brick_square_gen.py",
+  "generator": "this repository",
   "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
 }

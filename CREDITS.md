@@ -27,14 +27,14 @@ All derived from ViSP (Inria, GPL-2.0-or-later) and distributed here under GPL-3
 
 ## Sample data (data/)
 
-- `data/castle`: the "castel" RGB-D sequence, CAD model and tracker settings from ViSP-images. Inria. GPL-2.0. https://github.com/lagadic/visp-images (commit ca09c52fe0ff9bb0ddd0e5e24c6a635ce0fa8b43, folder mbt-depth/castel). Changes (`tools/asset_generators/castle_convert.py`): colour PNGs renumbered, depth files stripped of their 8-byte header, model and config files unchanged; `.pfm`, `chateau.ppm` and `chateau_gantry.wrl` left out.
-- `data/blob`: this repository's own rendering, `tools/asset_generators/blob_tt_gen.py`. GPL-3.0-or-later. Procedural, no third-party material.
-- `data/tt`: this repository's own rendering, `tools/asset_generators/blob_tt_gen.py`. GPL-3.0-or-later. Procedural landscape, no third-party material.
-- `data/bricks`: this repository's own rendering, `tools/asset_generators/brick_square_gen.py`. GPL-3.0-or-later. Procedural, no third-party material.
-- `data/box`: this repository's own rendering, `tools/asset_generators/box_gen.py` (table from `brick_square_gen.py`). GPL-3.0-or-later. Procedural, no third-party material.
-- `data/car`: this repository's own rendering of a generic toy car, colour plus simulated depth-sensor images, `tools/asset_generators/car_rgbd_gen.py`. GPL-3.0-or-later. Procedural, no third-party material.
-- `data/me`: this repository's own rendering, `tools/asset_generators/me_samples_gen.py`. GPL-3.0-or-later. Procedural, no third-party material.
-- `data/pose`: printable target and its coordinates, `tools/asset_generators/pose_target_gen.py`. GPL-3.0-or-later.
+- `data/castle`: the "castel" RGB-D sequence, CAD model and tracker settings from ViSP-images. Inria. GPL-2.0. https://github.com/lagadic/visp-images (commit ca09c52fe0ff9bb0ddd0e5e24c6a635ce0fa8b43, folder mbt-depth/castel). Changes: colour PNGs renumbered, depth files stripped of their 8-byte header, model and config files unchanged; `.pfm`, `chateau.ppm` and `chateau_gantry.wrl` left out.
+- `data/blob`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/tt`: this repository's own rendering. GPL-3.0-or-later. Procedural landscape, no third-party material.
+- `data/bricks`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/box`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/car`: this repository's own rendering of a generic toy car, colour plus simulated depth-sensor images. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/me`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/pose`: printable target and its coordinates, made for this repository. GPL-3.0-or-later.
 - The only third-party data is the castle sequence; no third-party textures, images or artwork are used anywhere else.
 
 ## Methods and references

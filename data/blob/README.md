@@ -1,6 +1,6 @@
 # Dot card (rendered test sequence)
 
-A white paper card with five black dots lying on a wooden desk, filmed by a hand-held-like camera (8 s, tilt up to about 30°, roll, distance 30–42 cm, light paper grain, soft shadow under the card, motion blur, sensor noise). Everything here was made by this repository's script `tools/asset_generators/blob_tt_gen.py` (Python 3 standard library + ffmpeg): own paper, ink and procedural wood, own software renderer. No third-party images or textures are used.
+A white paper card with five black dots lying on a wooden desk, filmed by a hand-held-like camera (8 s, tilt up to about 30°, roll, distance 30–42 cm, light paper grain, soft shadow under the card, motion blur, sensor noise). Everything here was made by this repository: own paper, ink and procedural wood, own software renderer. No third-party images or textures are used.
 
 **Licence:** GPL-3.0-or-later, as part of this repository. **Credits:** none needed (procedural content only).
 

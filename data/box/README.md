@@ -2,9 +2,9 @@
 
 A synthetic sequence with exact ground truth for keypoint detection + model-based tracking: a closed box of 0.165 x 0.068 x 0.080 m (the size of ViSP's teabox) stands on a wooden table. Its five visible faces are printed with abstract artwork (rectangle mosaic, scattered shapes, block patterns, rows of pseudo-glyphs, a star emblem), rich in corners for ORB keypoints. A hand-held-like camera moves around it for 10 s; at about 5.1–7.3 s it swings away so that the box is completely out of the image in frames 173–190 (see `manifest.json`, `box_out_of_view`), then comes back, so re-detection can be tested.
 
-Everything here was made by this repository's script `tools/asset_generators/box_gen.py` (Python 3 standard library + ffmpeg): own geometry, own software renderer, procedural table and procedural artwork. No third-party images, textures, models, text, brands or logos are used.
+Everything here was made by this repository: own geometry, own software renderer, procedural table and procedural artwork. No third-party images, textures, models, text, brands or logos are used.
 
-**Licence:** GPL-3.0-or-later, as part of this repository. **Media credits:** none needed (all procedural: wooden table from `brick_square_gen.py`, seed 7; face artwork seeds 101, 118, 135, 152, 169).
+**Licence:** GPL-3.0-or-later, as part of this repository. **Media credits:** none needed (all procedural: wooden table seed 7; face artwork seeds 101, 118, 135, 152, 169).
 
 ## Contents
 

@@ -218,6 +218,6 @@
     "left (x=-0.0825)": "block pattern + pseudo-glyphs",
     "right (x=+0.0825)": "shapes + block pattern"
   },
-  "generator": "tools/asset_generators/box_gen.py",
+  "generator": "this repository",
   "licence": "GPL-3.0-or-later (part of this repository; procedural content only)"
 }

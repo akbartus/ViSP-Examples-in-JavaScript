@@ -1,6 +1,6 @@
 # Landscape postcard (rendered test sequence)
 
-A procedural landscape postcard (sky, clouds, sun, mountains, lake, fir trees, white border) lying on a wooden desk, filmed by a hand-held-like camera with strong perspective changes (tilt up to about 30°) and a lighting change (the scene dims by up to about 16 % and a brightness gradient sweeps left and right). Everything here was made by this repository's script `tools/asset_generators/blob_tt_gen.py` (Python 3 standard library + ffmpeg): the picture, the paper and the wood are procedural, rendered by our own code. No third-party images, paintings or textures are used.
+A procedural landscape postcard (sky, clouds, sun, mountains, lake, fir trees, white border) lying on a wooden desk, filmed by a hand-held-like camera with strong perspective changes (tilt up to about 30°) and a lighting change (the scene dims by up to about 16 % and a brightness gradient sweeps left and right). Everything here was made by this repository: the picture, the paper and the wood are procedural, rendered by our own code. No third-party images, paintings or textures are used.
 
 **Licence:** GPL-3.0-or-later, as part of this repository. **Credits:** none needed (procedural content only).
 

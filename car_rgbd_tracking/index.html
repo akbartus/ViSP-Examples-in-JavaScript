@@ -62,7 +62,7 @@
     <span id="status">Loading ViSP (WebAssembly)…</span>
 
     <p>The tracker only needs a CAD model of the object: here 10 flat faces for the body and the cabin and one cylinder
-        per wheel, written by <code>tools/asset_generators/car_rgbd_gen.py</code> together with the 220 colour and
+        per wheel, written by our generator together with the 220 colour and
         depth frames. For each frame it projects the model with the current pose and looks for the real image edges
         near the projected edges (<em>moving edges</em>), follows corners on the visible faces (<em>KLT</em>), and
         compares the model faces with the 3D points of the depth image, either as one plane per face (<em>depth
@@ -267,7 +267,7 @@
         edges tracks well. The depth image is stored at half resolution (320 × 240) to keep the data small;
         the tracker is told so through the depth intrinsics. The wheels are modelled as cylinders, which the depth
         features of ViSP do not use. ViSP's scan-line visibility test is off, as in the castle demo.</p>
-    <p>About the data: <code>tools/asset_generators/car_rgbd_gen.py</code> builds the car from polygons (body, hatchback
+    <p>About the data: our generator builds the car from polygons (body, hatchback
         cabin, four round wheels; procedural paint, no brand or text), renders it on a procedural wooden table along a
         hand-held-like camera path, adds a camera look to the colour images (slight blur, vignetting, noise, JPEG), and
         degrades the depth like a real sensor: noise that grows with distance, 1 mm steps, holes along depth edges and
@@ -279,8 +279,7 @@
         tracks a box instead, with edges and KLT only: the depth cue needs an RGB-D camera calibrated to the colour
         camera, which a webcam is not.</p>
 
-    <p class="credits">Sample data: rendered by this repository's own script
-        (<code>tools/asset_generators/car_rgbd_gen.py</code>): own procedural toy car (no brand, no real car model), own
+    <p class="credits">Sample data: made for this repository: own procedural toy car (no brand, no real car model), own
         software renderer, procedural paint and wooden table, own depth-sensor model; no third-party images, textures
         or models. GPL-3.0-or-later, see <code>data/car/README.md</code>.</p>
     <p class="credits">Tracker: ViSP's <code>vpMbGenericTracker</code> (Inria, GPL-2.0-or-later) compiled to WebAssembly

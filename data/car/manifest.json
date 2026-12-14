@@ -95,6 +95,6 @@
     "config_color": "car.xml",
     "config_depth": "car_depth.xml"
   },
-  "generator": "tools/asset_generators/car_rgbd_gen.py",
+  "generator": "this repository",
   "licence": "GPL-3.0-or-later (part of this repository; own procedural content only)"
 }

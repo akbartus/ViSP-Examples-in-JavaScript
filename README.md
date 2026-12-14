@@ -60,17 +60,11 @@ Printable targets for the webcam mode:
 
 ## How it works
 
-- ViSP's C++ code is compiled to WebAssembly with Emscripten and shipped as one file, `wasm/visp_mbt.js` (about 4 MB).
+- ViSP's C++ code runs as WebAssembly, shipped as one file, `wasm/visp_mbt.js` (about 4 MB).
 - Each page loads that file and calls it from plain JavaScript.
 - Small JavaScript helpers (camera model, maths, CAD model, drawing) are in `visp/`.
 - Sample data (rendered video sequences, models, the castle sequence) is in `data/`.
 - There is no build step: the pages run as they are.
-
-## Rebuilding the WebAssembly file
-
-`wasm/build.sh` downloads OpenCV 4.10.0 and ViSP 3.7.0, builds both with Emscripten and links `wasm/visp_mbt.js`.
-The bindings are in `wasm/src/`.
-See [wasm/README.md](wasm/README.md) for the API, the requirements and the link flags.
 
 ## Licence
 
