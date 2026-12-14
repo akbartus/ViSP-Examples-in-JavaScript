@@ -20,7 +20,12 @@
 import createViSPRBT from '../wasm/visp_rbt.js';
 import { vpCameraParameters } from '../visp/camera.js';
 import { loadMeshFromCao, RbtRenderer, rbtTrack } from './rbt_render.js';
+import { loadModelFromUrl, prepareModel, rbtMesh } from '../assets/model_upload.js';
+import { SyntheticSequence } from '../assets/synth_scene.js';
 
+// '' = the rendered toy car sequence. A mesh URL (OBJ, STL, PLY, GLB or .cao), e.g. '../data/models/duck.obj', tracks
+// that model in a synthetic test instead: rendered here with WebGL2 on a table, along a known camera path.
+const MODEL_URL = '';
 const DATA = '../data/car/';
 const status = document.getElementById('status');
 const ctx = document.getElementById('view').getContext('2d', { willReadFrequently: true });
@@ -28,20 +33,25 @@ const json = async (url) => (await fetch(url)).json();
 
 // 1. Load ViSP's RBT (WebAssembly), the sequence description and the true poses
 const V = await createViSPRBT();
-const man = await json(DATA + 'manifest.json');
-const gt = (await json(DATA + 'gt_poses.json')).cMo;
+let man = await json(DATA + 'manifest.json');
+let gt = (await json(DATA + 'gt_poses.json')).cMo;
 const C = man.color, W = C.width, H = C.height;
 const cam = new vpCameraParameters(C.fx, C.fy, C.cx, C.cy);
 
 // 2. A triangle mesh from the CAD model (faces + tessellated wheel cylinders), uploaded to the WebGL2 renderer
-const mesh = await loadMeshFromCao(DATA + 'model/car.cao');
+//    (or from MODEL_URL: units guessed, Y-up OBJ turned to z up, origin on the table under its centre)
+const mesh = MODEL_URL ? rbtMesh(prepareModel(await loadModelFromUrl(MODEL_URL))) : await loadMeshFromCao(DATA + 'model/car.cao');
 const renderer = new RbtRenderer(W, H);
 renderer.setMesh('car', mesh);
 
-// 3. Colour frames only (the depth files of the sequence are not used)
+// 3. Colour frames only (the depth files of the sequence are not used); with MODEL_URL, rendered frames + true poses
 const pad = (i) => String(i).padStart(4, '0');
-const frames = [];
-for (let i = 0; i < man.frames; i++) {
+let frames = [];
+if (MODEL_URL) {
+  const synth = new SyntheticSequence(mesh, { W, H, f: C.fx });         // same camera as the car sequence
+  frames = Array.from({ length: synth.N }, (_, i) => ({ draw: () => synth.image(i) }));
+  gt = synth.gt; man = { ...man, frames: synth.N, init_cMo: synth.init_cMo };
+} else for (let i = 0; i < man.frames; i++) {
   frames.push(await createImageBitmap(await (await fetch(`${DATA}color/${pad(i)}.jpg`)).blob()));
   status.textContent = `Loading frames… ${i + 1}/${man.frames}`;
 }
@@ -72,7 +82,7 @@ function init() {   // a fresh tracker at the known pose of frame 0, every loop
   tracker.setPose(man.init_cMo.flat());
 }
 init();
-const rgbaOf = (bmp) => { ctx.drawImage(bmp, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
+const rgbaOf = (bmp) => { ctx.drawImage(bmp.draw ? bmp.draw() : bmp, 0, 0); return ctx.getImageData(0, 0, W, H).data; };
 status.textContent = 'Tracking…';
 
 // 5. Track each frame: render at the current pose, run the features and the optimisation, draw, compare

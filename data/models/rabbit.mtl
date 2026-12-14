@@ -1,0 +1,41 @@
+# Materials of rabbit.obj (own work, GPL-3.0-or-later)
+
+newmtl body
+Kd 0.800 0.800 0.820
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl white
+Kd 0.970 0.970 0.960
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl inner
+Kd 0.950 0.680 0.720
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl eye
+Kd 0.070 0.050 0.050
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl nose
+Kd 0.900 0.480 0.580
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2

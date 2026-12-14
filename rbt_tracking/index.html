@@ -50,6 +50,10 @@
         #initText { font-size: 13.5px; margin: 6px 0 0; }
         .side .card p.small { font-size: 12.5px; color: var(--on-surface-variant); margin: 6px 0 0; line-height: 1.45; }
         #liveFov, #boxW, #boxH, #boxD { width: 72px; }
+        #uploadBox { max-width: 900px; }
+        #modelInfo { max-width: 640px; }
+        #alignCard .toolbar { margin: 8px 0 0; }
+        #alignText { font-size: 13.5px; margin: 6px 0 0; }
         td.num { font-family: var(--mono); font-size: 13px; }
     </style>
 </head>
@@ -72,9 +76,24 @@
         histogram of object and background gives each pixel a probability of being the car (the <em>mask</em>), used to
         drop features on the background. Finally a Levenberg-Marquardt loop updates the pose.</p>
 
+    <div class="toolbar" id="modelBar">
+        <label><span class="group">Model</span> <select id="modelSel" disabled>
+            <option value="car" selected>Toy car</option>
+            <option value="duck">Duck</option>
+            <option value="rabbit">Rabbit</option>
+            <option value="upload">Upload your own…</option>
+        </select></label>
+        <label><span class="group">Sample</span> <select id="sampleSel" disabled>
+            <option value="seq" selected>Car sequence (220 rendered frames)</option>
+            <option value="synth">Synthetic test (rendered here, 200 frames)</option>
+        </select></label>
+        <span class="hint" id="modelInfo"></span>
+    </div>
+    <div id="uploadBox" hidden></div>
+
     <div class="toolbar" id="modeBar">
         <button id="camStart" disabled>Use camera</button>
-        <span class="hint">No toy car at hand? Track a box you have (a shoebox works) live with your webcam.</span>
+        <span class="hint" id="camHint">No toy car at hand? Track a box you have (a shoebox works) live with your webcam.</span>
         <span id="camErr" role="status"></span>
     </div>
 
@@ -191,8 +210,12 @@
             <button id="liveUndo" class="outlined" disabled>Undo point</button>
             <label title="Horizontal angle of view of your camera; it sets the intrinsics below">Camera field of view
                 <input type="number" id="liveFov" min="20" max="150" step="0.5" value="60"> ° horizontal</label>
+            <label><span class="group">Object</span> <select id="liveObj">
+                <option value="box" selected>A box (enter its size)</option>
+                <option value="model">The selected model</option>
+            </select></label>
         </div>
-        <div class="toolbar">
+        <div class="toolbar" id="boxBar">
             <span class="group">Box (cm)</span>
             <label>Width <input type="number" id="boxW" min="1" max="200" step="0.5" value="30"></label>
             <label>Height <input type="number" id="boxH" min="1" max="200" step="0.5" value="11"></label>
@@ -212,6 +235,18 @@
                     colour differs from the table and the background works best.</figcaption>
             </figure>
             <div class="side">
+                <div class="card" id="alignCard" hidden>
+                    <h3>Initialisation: align the model</h3>
+                    <p id="alignText">–</p>
+                    <div class="toolbar">
+                        <button id="alignStart" class="filled">Start tracking</button>
+                        <button id="alignReset" class="outlined">Reset pose</button>
+                    </div>
+                    <p class="small">The model is drawn in orange at a starting pose, about 30 cm in front of the
+                        camera. Its size is the one of the model (change it in the upload panel); a wrong size or field of
+                        view shows up mostly as a wrong distance. Smooth, single-coloured objects that stand out from
+                        the background track best.</p>
+                </div>
                 <div class="card" id="initCard">
                     <h3>Initialisation: click the corners</h3>
                     <canvas id="initDiagram" width="220" height="220" aria-label="The box with the corner to click"></canvas>
@@ -275,8 +310,23 @@
         range and a lower threshold (8 px, 10) than the tutorial's example, which suits this small, slightly blurred car
         better. Not ported: drift detection, visual odometry and the dense depth feature (no depth sensor here).</p>
 
+    <h2>Other models and your own</h2>
+    <p>The <em>Model</em> menu swaps the toy car for a rubber duck, a sitting rabbit or a model of your own (OBJ with
+        its MTL colours, STL, PLY with vertex colours, binary glTF .glb with base colours, or a ViSP .cao). The file is
+        read by the page itself; nothing is sent anywhere. Without a video of the object, the <em>synthetic test</em>
+        makes one on the fly: WebGL2 renders the model on a procedural wooden table, filmed by a hand-held-like camera
+        that circles it, with a little blur and sensor noise, and the RBT tracks those 200 frames. The camera path is
+        known, so the error is exact, as with the car. Smooth shapes like the duck and the rabbit suit the RBT well:
+        it needs only the outline and the colours, not edges. In the camera mode, the selected model is initialised by
+        dragging it onto the real object. Units are guessed from the size of the numbers in the file (check them: a
+        wrong scale makes a wrong distance), and meshes above 50,000 triangles are best simplified first, since the
+        mesh is rendered every frame.</p>
+
     <p class="credits">Sample data: the rendered toy car of this repository (own procedural model, renderer and table;
         GPL-3.0-or-later, see <code>data/car/README.md</code>); only its colour frames are used here.</p>
+    <p class="credits">Models: the duck and the rabbit are own procedural models of this repository (blended
+        ellipsoids, meshed and simplified by our own code; GPL-3.0-or-later, see <code>data/models/README.md</code>);
+        the synthetic test scene (table, lighting, camera path) is rendered by <code>assets/synth_scene.js</code>.</p>
     <p class="credits">Tracker: ViSP's render-based tracker (Inria, GPL-2.0-or-later), see the
         <a href="https://visp-doc.inria.fr/doxygen/visp-daily/tutorial-tracking-rbt.html">Tutorial: Tracking with the
         Render-Based Tracker</a>. Its feature trackers are compiled to WebAssembly without Panda3D
@@ -293,6 +343,9 @@
         import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
         import { vpCameraParameters } from '../visp/camera.js';
         import { loadMeshFromCao, boxMesh, RbtRenderer, rbtTrack } from './rbt_render.js';
+        import { BUILTIN_MODELS, loadModelFromUrl, prepareModel, rbtMesh, createUploadPanel } from '../assets/model_upload.js';
+        import { SyntheticSequence, viewPose } from '../assets/synth_scene.js';
+        import { PoseAligner, ALIGN_HELP } from '../assets/model_align.js';
 
         const $ = (id) => document.getElementById(id);
         const status = $('status');
@@ -338,6 +391,10 @@
             scratch.drawImage(frames[i], 0, 0);
             return scratch.getImageData(0, 0, W, H).data;
         }
+        // the sample being tracked: the car sequence (default) or a synthetic test of the selected model (section 7)
+        const carSeq = { name: 'car sequence', N, W, H, cam, gt, init: man.init_cMo, pixels, image: (i) => frames[i] };
+        let seq = carSeq;
+        let modelId = 'car', modelName = 'toy car', meshKey = 'car', curMesh = mesh;
 
         // ---------- 2. tracker settings: ViSP's JSON layout (tutorial-tracking-rbt, section 4.2; dragon.json) ----------
         const FEATURES = {
@@ -373,7 +430,7 @@
             const ok = (r, what) => { if (!r) throw new Error(`${what}: ${t.getLastError()}`); };
             ok(t.setTrackerType(true, true, false, false), 'setTrackerType');
             ok(t.loadConfigXml('/car/' + man.model.config_color, ''), 'loadConfigXml');
-            t.setCamera(C.fx, C.fy, C.cx, C.cy);
+            t.setCamera(seq.cam.get_px(), seq.cam.get_py(), seq.cam.get_u0(), seq.cam.get_v0());
             ok(t.loadModel('/car/' + man.model.cao), 'loadModel');
             return t;
         }
@@ -401,10 +458,10 @@
             rbt?.delete(); rbt = null;
             mbt?.delete(); mbt = null;
             feats = featState();
-            rbt = newRbt(feats, cam, W, H, mesh, man.init_cMo.flat());
-            if ($('cmpMbt').checked) {
+            rbt = newRbt(feats, seq.cam, W, H, curMesh, seq.init.flat());
+            if ($('cmpMbt').checked && modelId === 'car') {          // the classic tracker has the car's edge model only
                 mbt = newMbt();
-                if (!mbt.initFromPose(pixels(0), W, H, man.init_cMo.flat())) throw new Error(mbt.getLastError());
+                if (!mbt.initFromPose(seq.pixels(0), W, H, seq.init.flat())) throw new Error(mbt.getLastError());
             }
             frame = -1; loopMs = []; loopMbtMs = []; acc = newAcc(); accM = newAcc();
         }
@@ -417,24 +474,25 @@
 
         function step() {
             if (!rbt) return;
+            const N = seq.N;
             let next = frame + 1;
             if (next >= N) {
                 if (!$('loop').checked) { pause(); return; }
                 startLoop();
                 next = 0;
             }
-            const rgba = pixels(next);
-            const r = rbtTrack(rbt, renderer, 'car', rgba, W, H, cam);
+            const rgba = seq.pixels(next);
+            const r = rbtTrack(rbt, renderer, meshKey, rgba, W, H, seq.cam);
             frame = next;
             $('err').textContent = r.ok ? '' : `Frame ${frame + 1}: ${rbt.getLastError()}`;
-            const e = poseErr(rbt.getPose(), gt[frame]);
+            const e = poseErr(rbt.getPose(), seq.gt[frame]);
             addAcc(acc, e);
             let eM = null, msM = NaN;
             if (mbt) {
                 const t0 = performance.now();
                 mbt.track(rgba, W, H);
                 msM = performance.now() - t0;
-                eM = poseErr(mbt.getPose(), gt[frame]);
+                eM = poseErr(mbt.getPose(), seq.gt[frame]);
                 addAcc(accM, eM);
             }
             if (frame > 0 && r.ms) { loopMs.push(r.ms); if (mbt) loopMbtMs.push(msM); }   // frame 0 includes warm-up
@@ -444,7 +502,7 @@
             draw();
             if (frame === N - 1) {
                 const mean = (k) => loopMs.reduce((s, m) => s + m[k], 0) / loopMs.length;
-                const L = { features: featName(feats), meanT: +(acc.sumT / N).toFixed(2), maxT: +acc.maxT.toFixed(2),
+                const L = { model: modelName, sample: seq.name, features: featName(feats), meanT: +(acc.sumT / N).toFixed(2), maxT: +acc.maxT.toFixed(2),
                     meanR: +(acc.sumR / N).toFixed(2), maxR: +acc.maxR.toFixed(2), ms: +mean('total').toFixed(1),
                     msRender: +(mean('begin') + mean('render')).toFixed(1), msFeatures: +(mean('mask') + mean('silhouette') + mean('features')).toFixed(1),
                     msOptim: +mean('vvs').toFixed(1), float: renderer.float };
@@ -483,11 +541,14 @@
         function draw() {
             if (!last) return;
             const { r, e, eM, msM } = last;
-            const P = rbt.getPose();
-            ctx.drawImage(frames[frame], 0, 0, W, H);
+            const P = rbt.getPose(), N = seq.N;
+            ctx.drawImage(seq.image(frame), 0, 0, W, H);
             renderer.clear();
-            if ($('showGt').checked) { renderer.drawModel('car', gt[frame].flat(), cam, { line: [1, 0.25, 0.75, 1] }); renderer.clearDepth(); }
-            renderer.drawModel('car', P, cam, { fill: $('showFill').checked ? [0, 0.9, 0.46, 0.28] : null,
+            if ($('showGt').checked) {
+                renderer.drawModel(meshKey, seq.gt[frame].flat(), seq.cam, meshKey === 'car' ? { line: [1, 0.25, 0.75, 1] } : { fill: [1, 0.25, 0.75, 0.25], line: [1, 0.25, 0.75, 1] });
+                renderer.clearDepth();
+            }
+            renderer.drawModel(meshKey, P, seq.cam, { fill: $('showFill').checked ? [0, 0.9, 0.46, 0.28] : null,
                 line: $('showEdges').checked ? [0, 0.9, 0.46, 1] : null });
             ctx.drawImage(renderer.canvas, 0, 0);
             if (mbt && $('showMbt').checked) {
@@ -616,7 +677,7 @@
         function play() {
             playing = true;
             $('play').textContent = 'Pause';
-            if (frame === N - 1 && !$('loop').checked) restart();
+            if (frame === seq.N - 1 && !$('loop').checked) restart();
             lastTick = 0;
             timer = requestAnimationFrame(tick);
         }
@@ -659,7 +720,7 @@
         const LIVE_FEATS = { me: true, ccd: true, klt: true, mask: true };
         const live = { on: false, src: null, W: 0, H: 0, srcW: 0, srcH: 0, cam: null, tracker: null, renderer: null, mesh: null,
             pose: null, proc: null, rgba: null, mode: 'init', clicks: [], frozen: false, lostRun: 0, n: 0, lastStamp: -1,
-            raf: 0, msg: '', ms: NaN, fit: NaN, box: null, wasPlaying: false };
+            raf: 0, msg: '', ms: NaN, fit: NaN, box: null, wasPlaying: false, obj: 'box', aligner: null, lastGood: null };
         window.__live = live;
         const lctx = $('liveView').getContext('2d');
 
@@ -674,7 +735,15 @@
             live.renderer?.setMesh('box', live.mesh);
         }
 
+        // ?simcam=1 feeds the current sample's frames through the live-camera code path instead of a real camera (for testing)
+        const SIMCAM = new URLSearchParams(location.search).get('simcam') === '1';
         async function openSource() {
+            if (SIMCAM) {
+                let i = 0;
+                live.sim = { frame: 0, truth: (k) => seq.gt[k] };
+                return { width: W, height: H, stamp: () => i,
+                    draw: (c, w, h) => { live.sim.frame = i % seq.N; c.drawImage(seq.image(live.sim.frame), 0, 0, w, h); i++; }, stop: () => {} };
+            }
             if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { name: 'NoMediaDevices' });
             const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
                 video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'environment' } } });
@@ -708,7 +777,8 @@
             $('liveView').width = live.W; $('liveView').height = live.H;
             live.renderer = new RbtRenderer(live.W, live.H);     // the render has the image's size
             live.renderer.setMesh('box', live.mesh);
-            setupCamera('Click the corners to start tracking.');
+            live.renderer.setMesh('model', curMesh);
+            setupCamera(live.obj === 'model' ? '' : 'Click the corners to start tracking.');
         }
         function setupCamera(msg) {
             const fov = Math.min(150, Math.max(20, +$('liveFov').value || 60));
@@ -720,9 +790,36 @@
             beginInit(msg);
         }
         function beginInit(msg) {
+            if (live.obj === 'model') { beginAlign(msg); return; }
             live.mode = 'init'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
             updateInitUi();
         }
+        // the selected model: drag it onto the object (assets/model_align.js), then Start tracking
+        const liveKey = () => (live.obj === 'box' ? 'box' : 'model');
+        function resetAlign() {
+            const k = live.cam;
+            live.aligner.set(viewPose(curMesh.min, curMesh.max, k.get_px(), live.H),
+                { px: k.get_px(), py: k.get_py(), u0: k.get_u0(), v0: k.get_v0() }, curMesh.min, curMesh.max);
+        }
+        function beginAlign(msg, pose = null) {
+            live.mode = 'align'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
+            if (pose) live.aligner.set(pose, live.aligner.cam, curMesh.min, curMesh.max);
+            else resetAlign();
+            live.aligner.enabled = true;
+            updateInitUi();
+        }
+        function startFromAlign() {
+            if (!live.on || live.mode !== 'align') return;
+            try {
+                live.tracker?.delete(); live.tracker = null;
+                live.tracker = newRbt(LIVE_FEATS, live.cam, live.W, live.H, curMesh, Array.from(live.aligner.pose));
+            } catch (e) { console.error(e); live.msg = 'Tracker set-up failed: ' + e.message; updateInitUi(); drawLive(); return; }
+            live.fit = NaN; live.ms = NaN; live.lastGood = Array.from(live.aligner.pose);
+            live.mode = 'track'; live.lostRun = 0; live.n = 0; live.aligner.enabled = false;
+            updateInitUi();
+            drawLive();
+        }
+        live.startFromAlign = startFromAlign;      // for tests
 
         // pose from the 4 clicked corners (not coplanar): Dementhon refined by virtual visual servoing
         function poseFromClicks(clicks) {
@@ -775,14 +872,18 @@
             src.draw(live.proc, live.W, live.H);
             live.rgba = live.proc.getImageData(0, 0, live.W, live.H).data;
             if (live.mode === 'track') {
-                const r = rbtTrack(live.tracker, live.renderer, 'box', live.rgba, live.W, live.H, live.cam);
+                const r = rbtTrack(live.tracker, live.renderer, liveKey(), live.rgba, live.W, live.H, live.cam);
                 live.ms = r.ms ? r.ms.total : NaN;
                 live.n++;
                 const T = live.tracker.getPose(), reason = live.tracker.getStoppingReason();
                 const sane = r.ok && T.every(Number.isFinite) && T[11] > 0.05 && T[11] < 5 &&
                     reason !== 'object not in image' && reason !== 'not enough features';
                 live.lostRun = sane ? 0 : live.lostRun + 1;
-                if (live.lostRun >= LOST_FRAMES) beginInit('Tracking lost: click the corners again.');
+                if (sane) live.lastGood = Array.from(T);
+                if (live.lostRun >= LOST_FRAMES) {
+                    if (live.obj === 'model') beginAlign('Tracking lost: align the model again.', live.lastGood);
+                    else beginInit('Tracking lost: click the corners again.');
+                }
             }
             drawLive();
         }
@@ -802,7 +903,7 @@
                 const t = live.tracker, T = t.getPose();
                 const shaky = live.lostRun > 0;
                 live.renderer.clear();
-                live.renderer.drawModel('box', T, live.cam, { fill: $('liveShowFill').checked ? (shaky ? [1, 0.32, 0.32, 0.28] : [0, 0.9, 0.46, 0.28]) : null,
+                live.renderer.drawModel(liveKey(), T, live.cam, { fill: $('liveShowFill').checked ? (shaky ? [1, 0.32, 0.32, 0.28] : [0, 0.9, 0.46, 0.28]) : null,
                     line: shaky ? [1, 0.32, 0.32, 1] : [0, 0.9, 0.46, 1] });
                 c.drawImage(live.renderer.canvas, 0, 0);
                 const counts = t.getFeatureCounts();
@@ -812,11 +913,21 @@
                 const n = (ty) => counts.find((x) => x.type === ty)?.n ?? 0;
                 $('lFeat').textContent = `${n('silhouetteMe')} edges, ${n('silhouetteColor')} CCD, ${n('klt') / 2} KLT`;
                 $('lD').textContent = (Math.hypot(T[3], T[7], T[11]) * 1000).toFixed(0);
-                $('lFit').textContent = `${live.fit.toFixed(1)} px`;
+                $('lFit').textContent = Number.isFinite(live.fit) ? `${live.fit.toFixed(1)} px` : 'aligned by hand';
                 bad = shaky;
                 banner = fresh ? 'initialised: move slowly' : shaky ? `unsure (${live.lostRun}/${LOST_FRAMES})` : 'tracking';
                 $('lState').textContent = shaky ? 'unsure' : 'tracking';
                 $('lState').className = 'state ' + (shaky ? 'lost' : 'ok');
+            } else if (live.mode === 'align') {
+                live.renderer.clear();
+                live.renderer.drawModel('model', live.aligner.pose, live.cam, { fill: [1, 0.6, 0.1, 0.35], line: [1, 0.6, 0.1, 1] });
+                c.drawImage(live.renderer.canvas, 0, 0);
+                bad = /lost|failed/.test(live.msg);
+                banner = `align the ${modelName} on your object, then Start tracking`;
+                const T = live.aligner.pose;
+                $('lD').textContent = (Math.hypot(T[3], T[7], T[11]) * 1000).toFixed(0);
+                $('lState').textContent = live.msg.startsWith('Tracking lost') ? 'lost' : 'aligning';
+                $('lState').className = 'state' + (live.msg.startsWith('Tracking lost') ? ' lost' : '');
             } else {
                 live.clicks.forEach(([u, v], i) => {
                     c.save();
@@ -837,7 +948,7 @@
             const tw = Math.min(W2 - 16, c.measureText(banner).width + 16);
             c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, 8, tw, 26);
             c.fillStyle = bad ? '#ff8a80' : '#b9f6ca'; c.fillText(banner, 16, 26);
-            if (live.mode === 'init' && live.msg) {
+            if ((live.mode === 'init' || live.mode === 'align') && live.msg) {
                 c.font = '500 13px Roboto, system-ui, sans-serif';
                 c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, live.H - 34, W2 - 16, 26);
                 c.fillStyle = '#ffd180'; c.fillText(live.msg, 16, live.H - 16, W2 - 32);
@@ -848,6 +959,15 @@
         // the small diagram: the box in an oblique view (front face towards you), the corner to click ringed
         function updateInitUi() {
             const tracking = live.mode === 'track';
+            const isModel = live.obj === 'model';
+            $('alignCard').hidden = !isModel; $('initCard').hidden = isModel; $('boxBar').hidden = isModel; $('liveUndo').hidden = isModel;
+            if (isModel) {
+                $('alignText').innerHTML = tracking ? `Tracking the ${modelName}. Click <b>Re-initialise</b> to align it again.`
+                    : (live.msg ? `<span style="color:var(--error)">${live.msg}</span><br>` : '') + ALIGN_HELP;
+                $('alignStart').disabled = tracking;
+                $('alignReset').disabled = tracking;
+                return;
+            }
             $('liveUndo').disabled = tracking || !live.clicks.length;
             const i = live.clicks.length;
             $('initText').innerHTML = tracking ? 'Tracking. Click <b>Re-initialise</b> to click the corners again.'
@@ -898,6 +1018,8 @@
             pause();
             for (const id of ['playBar', 'cueBar', 'cmpBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = true;
             $('liveSection').hidden = false;
+            live.obj = $('liveObj').value = modelId === 'car' ? 'box' : 'model';
+            live.aligner ??= new PoseAligner($('liveView'), { onChange: () => { if (live.on && live.mode === 'align') drawLive(); } });
             readBox();
             live.on = true; live.src = src; live.lastStamp = -1; live.srcW = 0;
             try { setupSize(); }
@@ -910,6 +1032,7 @@
             cancelAnimationFrame(live.raf);
             live.src.stop(); live.src = null;
             if (live.tracker) { live.tracker.delete(); live.tracker = null; }
+            if (live.aligner) live.aligner.enabled = false;
             for (const id of ['playBar', 'cueBar', 'cmpBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = false;
             $('liveSection').hidden = true;
             $('camStart').disabled = false;
@@ -921,6 +1044,15 @@
         $('camStart').onclick = startCamera;
         $('camStop').onclick = () => stopCamera();
         $('liveReinit').onclick = () => { beginInit(''); drawLive(); };
+        $('alignStart').onclick = () => startFromAlign();
+        $('alignReset').onclick = () => { if (live.mode === 'align') { beginAlign(''); drawLive(); } };
+        $('liveObj').addEventListener('change', () => {
+            if (!live.on) return;
+            live.tracker?.delete(); live.tracker = null;
+            live.obj = $('liveObj').value;
+            if (live.obj === 'model') beginAlign(''); else { live.aligner.enabled = false; beginInit(''); }
+            drawLive();
+        });
         $('liveUndo').onclick = () => {
             live.clicks.pop();
             if (!live.clicks.length) live.frozen = false;
@@ -940,14 +1072,82 @@
         });
         window.addEventListener('pagehide', () => stopCamera());
 
+        // ---------- 7. other models: duck, rabbit, your own; synthetic test sequence ----------
+        const builtins = new Map();
+        let uploaded = null, synth = null, selecting = 0;
+        async function modelMesh(id) {
+            if (id === 'car') return { mesh, name: 'toy car', info: `${mesh.positions.length / 9} triangles (from car.cao), 12 × 5.6 × 5.6 cm` };
+            const describe = (m) => `${m.nTris.toLocaleString('en')} triangles, ${m.size.map((v) => (v * 100).toFixed(1)).join(' × ')} cm`;
+            if (id === 'upload') return uploaded && { mesh: rbtMesh(uploaded), name: uploaded.fileName, info: describe(uploaded) };
+            if (!builtins.has(id)) {
+                const m = prepareModel(await loadModelFromUrl(BUILTIN_MODELS[id].url));
+                builtins.set(id, { mesh: rbtMesh(m), name: BUILTIN_MODELS[id].label.toLowerCase(), info: describe(m) + ' (own procedural model)' });
+            }
+            return builtins.get(id);
+        }
+        async function selectModel(id, sample = $('sampleSel').value, autoplay = true) {
+            const my = ++selecting;
+            $('uploadBox').hidden = id !== 'upload';
+            if (id === 'upload' && !uploaded) { $('modelInfo').textContent = 'Choose or drop a model file below.'; return; }
+            let r;
+            try { r = await modelMesh(id); }
+            catch (e) { console.error(e); $('modelInfo').textContent = 'The model could not be loaded: ' + e.message; return; }
+            if (my !== selecting) return;
+            const wasPlaying = playing;
+            pause();
+            modelId = id; modelName = r.name; curMesh = r.mesh; meshKey = id === 'car' ? 'car' : 'model';
+            if (meshKey === 'model') renderer.setMesh('model', curMesh);
+            if (id !== 'car') sample = 'synth';
+            $('sampleSel').querySelector('option[value=seq]').disabled = id !== 'car';
+            $('sampleSel').value = sample;
+            synth?.dispose(); synth = null;
+            if (sample === 'synth') {
+                try { synth = new SyntheticSequence(curMesh, { W, H, f: C.fx }); }
+                catch (e) { console.error(e); $('modelInfo').textContent = 'The synthetic test could not be rendered: ' + e.message; seq = carSeq; return; }
+                const k = synth.cam;
+                seq = { name: 'synthetic test', N: synth.N, W, H, cam: new vpCameraParameters(k.fx, k.fy, k.cx, k.cy), gt: synth.gt,
+                    init: synth.init_cMo, pixels: (i) => synth.rgba(i), image: (i) => synth.image(i) };
+            } else seq = carSeq;
+            $('cmpMbt').disabled = id !== 'car';
+            $('cmpBar').title = id !== 'car' ? 'The classic tracker needs a hand-made edge model; here it has only the car\'s (car.cao). See the markerless model-based tracking page for other models.' : '';
+            $('modelInfo').textContent = r.info + (sample === 'synth' ? '. Synthetic test: the model on a rendered table, true pose known.' : '');
+            $('camHint').textContent = id === 'car' ? 'No toy car at hand? Track a box you have (a shoebox works) live with your webcam.'
+                : `Track your ${id === 'upload' ? 'object' : modelName} (or a box) live with your webcam: align the model on it, then track.`;
+            $('aLast').textContent = '–';
+            if (live.on) {
+                live.renderer.setMesh('model', curMesh);
+                if (live.obj === 'model') { live.tracker?.delete(); live.tracker = null; beginAlign('Model changed: align it again.'); drawLive(); }
+            }
+            accHistory = [];
+            restart();
+            if (autoplay && !live.on && (wasPlaying || my === 1)) play();
+        }
+        $('modelSel').addEventListener('change', () => selectModel($('modelSel').value));
+        $('sampleSel').addEventListener('change', () => selectModel(modelId, $('sampleSel').value));
+        createUploadPanel($('uploadBox'), {
+            note: 'Tip: for the render-based tracker any closed mesh works; colours help the colour (CCD) feature. Shiny, ' +
+                'transparent or symmetric objects (a plain ball) are hard for every tracker.',
+            onModel: (m) => { uploaded = m; if ($('modelSel').value === 'upload') selectModel('upload'); },
+        });
+        window.__selectModel = selectModel;
+
         enforceFeatures();
         restart();
         for (const b of ['play', 'step', 'restart']) $(b).disabled = false;
+        for (const b of ['modelSel', 'sampleSel']) $(b).disabled = false;
         $('camStart').disabled = false;
         status.textContent = 'ViSP ready (WebAssembly + WebGL2)';
+        // ?model=duck|rabbit|upload and ?sample=synth choose the model and the sample
+        const qp = new URLSearchParams(location.search);
+        const wantModel = qp.get('model'), wantSample = qp.get('sample');
         // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
-        const stopAt = +new URLSearchParams(location.search).get('frame');
-        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        const stopAt = +qp.get('frame');
+        if ((wantModel && wantModel !== 'car' && $('modelSel').querySelector(`option[value="${CSS.escape(wantModel)}"]`)) || wantSample === 'synth') {
+            const id = wantModel && wantModel !== 'car' ? wantModel : 'car';
+            $('modelSel').value = id;
+            await selectModel(id, 'synth', !(stopAt > 1));
+            if (stopAt > 1) { while (frame < Math.min(stopAt, seq.N) - 1) step(); }
+        } else if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
         else play();
     </script>
 </body>

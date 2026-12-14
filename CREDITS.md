@@ -28,6 +28,7 @@ All derived from ViSP (Inria, GPL-2.0-or-later) and distributed here under GPL-3
 ## Shared UI (assets/)
 
 - `assets/style.css` and `assets/ui.js`: from the author's OpenCV.js Examples repository. MIT, same author. Changes: adapted for these pages. `style.css` loads the Roboto fonts from Google Fonts at run time (Apache-2.0).
+- `assets/model_upload.js` (OBJ, STL, PLY, GLB and .cao readers, mesh to .cao), `assets/synth_scene.js` (synthetic test renderer) and `assets/model_align.js` (drag-to-align start): this repository. GPL-3.0-or-later.
 
 ## Sample data (data/)
 
@@ -39,6 +40,7 @@ All derived from ViSP (Inria, GPL-2.0-or-later) and distributed here under GPL-3
 - `data/car`: this repository's own rendering of a generic toy car, colour plus simulated depth-sensor images. GPL-3.0-or-later. Procedural, no third-party material.
 - `data/cross`: this repository's own rendering of a light wooden block of the same shape as ViSP's model-based tracker example object (dimensions only; ViSP's own files are not used). GPL-3.0-or-later. Procedural, no third-party material.
 - `data/stereo`: this repository's own stereo rendering of the toy car from `data/car`. GPL-3.0-or-later. Procedural, no third-party material.
+- `data/models`: rubber duck and sitting rabbit, this repository's own procedural models (blended ellipsoids meshed and simplified with our own code; not derived from any existing model or scan). GPL-3.0-or-later. No third-party material.
 - `data/me`: this repository's own rendering. GPL-3.0-or-later. Procedural, no third-party material.
 - `data/pose`: printable target and its coordinates, made for this repository. GPL-3.0-or-later.
 - The only third-party data is the castle sequence; no third-party textures, images or artwork are used anywhere else.

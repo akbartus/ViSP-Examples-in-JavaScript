@@ -20,7 +20,13 @@
 // Part B (webcam) follows ViSP's example program https://visp-doc.inria.fr/code/visp-mbt-tracker.cpp step by step.
 // Serve the project folder over http and open cross_tracking/index.barebones.html.
 import createViSP from '../wasm/visp_mbt.js';
+import { loadModelFromUrl, prepareModel, rbtMesh, meshToCao } from '../assets/model_upload.js';
+import { SyntheticSequence } from '../assets/synth_scene.js';
 
+// '' = the rendered block sequence. A mesh URL (OBJ, STL, PLY, GLB or .cao), e.g. '../data/models/duck.obj', runs
+// Part A on a synthetic test of that model instead (rendered with WebGL2 along a known camera path); a mesh is
+// converted to a .cao (faces merged within 30 degrees). Smooth shapes like the duck have few real edges: expect drift.
+const MODEL_URL = '';
 const DATA = '../data/cross/';
 const status = document.getElementById('status');
 const canvas = document.getElementById('view');
@@ -29,18 +35,24 @@ const text = async (url) => (await fetch(url)).text();
 
 // 1. Load ViSP compiled to WebAssembly, the sequence description (camera intrinsics, initial pose...) and the true poses
 const V = await createViSP();
-const man = await (await fetch(DATA + 'manifest.json')).json();
-const gt = (await (await fetch(DATA + 'gt_poses.json')).json()).cMo;
+let man = await (await fetch(DATA + 'manifest.json')).json();
+let gt = (await (await fetch(DATA + 'gt_poses.json')).json()).cMo;
 const C = man.color, W = C.width, H = C.height;
 
 // 2. Copy the CAD model and the tracker settings (same moving-edge values as the tutorial) into the WebAssembly file system
 V.FS.mkdirTree('/cross');
 for (const f of ['cross.cao', 'cross.xml']) V.FS.writeFile('/cross/' + f, await text(DATA + 'model/' + f));
 
-// 3. Load all frames (JPEG) as images
+// 3. Load all frames (JPEG) as images; with MODEL_URL: its .cao, rendered frames and true poses
 const pad = (i) => String(i).padStart(4, '0');
-const frames = [];
-for (let i = 0; i < man.frames; i++) {
+let frames = [];
+if (MODEL_URL) {
+  const model = prepareModel(await loadModelFromUrl(MODEL_URL));
+  V.FS.writeFile('/cross/cross.cao', model.cao || meshToCao(model, 30).text);
+  const synth = new SyntheticSequence(rbtMesh(model), { W, H, f: C.fx });
+  frames = Array.from({ length: synth.N }, (_, i) => ({ draw: () => synth.image(i) }));
+  gt = synth.gt; man = { ...man, frames: synth.N, init_cMo: synth.init_cMo };
+} else for (let i = 0; i < man.frames; i++) {
   const img = new Image();
   await new Promise((ok) => { img.onload = ok; img.src = `${DATA}frames/${pad(i)}.jpg`; });
   frames.push(img);
@@ -80,7 +92,7 @@ function drawFrame(cMo, px, py, u0, v0, size, color) {
   for (const a of [[size, 0, 0], [0, size, 0], [0, 0, size]]) { ctx.moveTo(...o); ctx.lineTo(...proj(a)); }
   ctx.stroke();
 }
-const pixels = (src, w, h) => { ctx.drawImage(src, 0, 0, w, h); return ctx.getImageData(0, 0, w, h).data; };
+const pixels = (src, w, h) => { ctx.drawImage(src.draw ? src.draw() : src, 0, 0, w, h); return ctx.getImageData(0, 0, w, h).data; };
 
 // ---------- Part A: the rendered sample ----------
 // The known initial pose replaces initClick; a fresh tracker each loop, so every loop starts from the same state

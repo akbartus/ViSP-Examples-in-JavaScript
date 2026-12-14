@@ -1,0 +1,25 @@
+# Materials of duck.obj (own work, GPL-3.0-or-later)
+
+newmtl body
+Kd 1.000 0.800 0.120
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl beak
+Kd 1.000 0.450 0.050
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl eye
+Kd 0.040 0.040 0.060
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2

@@ -63,6 +63,17 @@ Printable targets for the webcam mode:
 - Template tracking: [printable_poster.pdf](data/tt/printable_poster.pdf)
 - Pose from points and visual servoing: [printable_target.pdf](data/pose/printable_target.pdf)
 
+## Track your own 3D model
+
+The [Render-based tracking](rbt_tracking/index.html) and [Markerless 3D model-based tracking](cross_tracking/index.html) pages have a model picker:
+
+- built-in models: the toy car or the wooden block, plus a rubber duck and a sitting rabbit (`data/models/`);
+- **Upload your own…**: OBJ (with MTL colours), STL, PLY, glTF binary (`.glb`) or ViSP `.cao`, with units, size and recentring options. The file is read in your browser and never sent anywhere;
+- **Synthetic test**: the page renders a 200-frame sequence of the chosen model on a table with a moving camera, tracks it and shows the error against the known pose;
+- **Webcam**: drag the model's outline onto the real object, then track it live.
+
+Smooth shapes such as the duck and the rabbit suit the render-based tracker, which follows the outline of the rendered mesh. The classic edge tracker needs straight, sharp edges: uploaded meshes are turned into a `.cao` from their sharp creases, and the page shows how well that works. Direct links: `?model=duck`, `?model=rabbit`, `&sample=synth`, e.g. [rbt_tracking/index.html?model=duck&sample=synth](https://akbartus.github.io/ViSP-Examples-in-JavaScript/rbt_tracking/index.html?model=duck&sample=synth).
+
 ## How it works
 
 - ViSP's C++ code runs as WebAssembly: `wasm/visp_mbt.js` (about 4 MB) for most demos and `wasm/visp_rbt.js` (about 1.4 MB) for the render-based tracker, whose renders are drawn with WebGL2.

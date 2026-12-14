@@ -44,6 +44,13 @@
         #initText { font-size: 13.5px; margin: 6px 0 0; }
         .side .card p.small { font-size: 12.5px; color: var(--on-surface-variant); margin: 6px 0 0; line-height: 1.45; }
         #liveFov, #liveSize, #liveThick { width: 72px; }
+        #uploadBox { max-width: 900px; }
+        #modelInfo { max-width: 640px; }
+        #crease { width: 160px; vertical-align: middle; }
+        #smoothNote { margin: 8px 0; padding: 10px 14px; border-radius: 12px; font-size: 13.5px; line-height: 1.5;
+            background: color-mix(in srgb, var(--primary, #1a73e8) 8%, transparent); max-width: 900px; }
+        #alignCard .toolbar { margin: 8px 0 0; }
+        #alignText { font-size: 13.5px; margin: 6px 0 0; }
     </style>
 </head>
 
@@ -72,10 +79,31 @@
         It mirrors the cross-block video of ViSP's <a href="https://visp.inria.fr/mbt/" target="_blank" rel="noopener">markerless
         model-based tracking</a> page with our own rendered sequence of a block of the same size (8 × 8 cm, 19 mm thick).</p>
 
+    <div class="toolbar" id="modelBar">
+        <label><span class="group">Model</span> <select id="modelSel" disabled>
+            <option value="block" selected>Wooden block</option>
+            <option value="duck">Duck</option>
+            <option value="rabbit">Rabbit</option>
+            <option value="upload">Upload your own…</option>
+        </select></label>
+        <label><span class="group">Sample</span> <select id="sampleSel" disabled>
+            <option value="seq" selected>Block sequence (240 rendered frames)</option>
+            <option value="synth">Synthetic test (rendered here, 200 frames)</option>
+        </select></label>
+        <span class="hint" id="modelInfo"></span>
+    </div>
+    <div id="uploadBox" hidden></div>
+    <div class="toolbar" id="creaseBar" hidden>
+        <label title="Neighbouring triangles whose normals stay within this angle are merged into one face of the .cao">Crease angle
+            <input type="range" id="crease" min="10" max="90" step="5" value="30"> <span id="creaseVal">30°</span></label>
+        <span class="hint" id="caoInfo"></span>
+    </div>
+    <div id="smoothNote" hidden></div>
+
     <div class="toolbar" id="modeBar">
         <button id="camStart" disabled>Use camera</button>
-        <span class="hint">Make the block (template below), then track it live with your webcam.</span>
-        <a href="../data/cross/cross_template.pdf" target="_blank" rel="noopener">Cutting template (PDF)</a>
+        <span class="hint" id="camHint">Make the block (template below), then track it live with your webcam.</span>
+        <a href="../data/cross/cross_template.pdf" target="_blank" rel="noopener" id="templateLink">Cutting template (PDF)</a>
         <span id="camErr" role="status"></span>
     </div>
 
@@ -178,11 +206,17 @@
             <button id="liveUndo" class="outlined" disabled>Undo point</button>
             <label title="Horizontal angle of view of your camera; it sets the intrinsics below">Field of view
                 <input type="number" id="liveFov" min="20" max="150" step="0.5" value="60"> °</label>
+            <label><span class="group">Object</span> <select id="liveObj">
+                <option value="block" selected>The wooden block (click its corners)</option>
+                <option value="model">The selected model (align it)</option>
+            </select></label>
+            <span id="blockOpts">
             <label title="Side of the square outline of your block">Block size
                 <input type="number" id="liveSize" min="20" max="400" step="1" value="80"> mm</label>
             <label title="Thickness of your block">thickness
                 <input type="number" id="liveThick" min="3" max="200" step="0.5" value="19"> mm</label>
             <span class="hint">Changing these asks for the corners again.</span>
+            </span>
         </div>
         <div class="toolbar">
             <span class="group">Show</span>
@@ -197,6 +231,16 @@
                     program: edge-only tracker, model in red, object frame (5 cm axes for the 8 cm block) in blue.</figcaption>
             </figure>
             <div class="side">
+                <div class="card" id="alignCard" hidden>
+                    <h3>Initialisation: align the model</h3>
+                    <p id="alignText">–</p>
+                    <div class="toolbar">
+                        <button id="alignStart" class="filled">Start tracking</button>
+                        <button id="alignReset" class="outlined">Reset pose</button>
+                    </div>
+                    <p class="small">The model is drawn in orange at a starting pose, about 30 cm in front of the
+                        camera, at the size of the model. The tracker then follows the lines of the .cao made from it.</p>
+                </div>
                 <div class="card" id="initCard">
                     <h3>Initialisation: click the 4 corners</h3>
                     <canvas id="initDiagram" width="220" height="220" aria-label="The block seen from above, with the corner to click"></canvas>
@@ -252,6 +296,22 @@
         the remaining position error lies along the line of sight: from a single camera, moving towards or away from the
         object changes the image much less than a sideways move.</p>
 
+    <h2>Other models: what the edge tracker needs</h2>
+    <p>The <em>Model</em> menu also offers a rubber duck, a sitting rabbit and your own model (a ViSP .cao is used as
+        it is; OBJ, STL, PLY and GLB meshes are converted to a .cao in the page; the file never leaves your browser),
+        with a <em>synthetic test</em>: the model rendered with WebGL2 on a wooden table, filmed along a known
+        hand-held camera path, so the error is exact. ViSP's classic tracker follows every border of every face of the
+        .cao and looks for an image edge there. A triangle mesh would make every triangle side a tracked line, so the
+        converter merges neighbouring triangles whose normals stay within the <em>crease angle</em> into larger faces.
+        On a box, the faces are its sides and the lines its real edges. On a smooth shape, no angle gives that: a small
+        angle makes hundreds of faces, a large one makes non-planar faces, and either way most lines lie on the
+        curved surface, where the image has no edge, only shading; the outline the tracker would need moves with the
+        viewpoint and is not a fixed line of the model. Try the duck: the tracker drifts or loses it, and this is
+        expected. For objects like this, ViSP's newer render-based tracker, which renders the mesh and follows its
+        outline, is the right tool: <a href="../rbt_tracking/index.html?model=duck">track the duck with the RBT</a>.</p>
+
+    <p class="credits">Models: the duck and the rabbit are own procedural models of this repository (GPL-3.0-or-later,
+        see <code>data/models/README.md</code>); the synthetic test scene is rendered by <code>assets/synth_scene.js</code>.</p>
     <p class="credits">Sample data: made for this repository: own geometry, own ray tracer, procedural wood grain, desk and
         clutter; no third-party images, textures or models. GPL-3.0-or-later, see <code>data/cross/README.md</code>.
         The block has the size of the one in ViSP's example; ViSP's own model files and videos are not used.</p>
@@ -271,6 +331,11 @@
         import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
         import { vpCameraParameters } from '../visp/camera.js';
         import { drawFrame } from '../visp/draw.js';
+        import { loadCAOModel } from '../visp/cao.js';
+        import { meshFromModel, RbtRenderer } from '../rbt_tracking/rbt_render.js';
+        import { BUILTIN_MODELS, loadModelFromUrl, prepareModel, rbtMesh, meshToCao, createUploadPanel } from '../assets/model_upload.js';
+        import { SyntheticSequence, viewPose } from '../assets/synth_scene.js';
+        import { PoseAligner, ALIGN_HELP } from '../assets/model_align.js';
 
         const $ = (id) => document.getElementById(id);
         const status = $('status');
@@ -330,6 +395,10 @@
             scratch.drawImage(frames[i], 0, 0);
             return scratch.getImageData(0, 0, W, H).data;
         }
+        // the sample being tracked: the block sequence (default) or a synthetic test of the selected model (section 7)
+        const blockSeq = { name: 'block sequence', N, W, H, cam, gt, init: man.init_cMo, pixels, image: (i) => frames[i] };
+        let seq = blockSeq;
+        let modelId = 'block', modelName = 'wooden block', caoPath = '/cross/' + man.model.cao, curMesh = null;
 
         // ---------- 2. the tracker, set up as in tutorial-mb-generic-tracker-full.cpp ----------
         const TYPES = { edge: [true, false], klt: [false, true], hybrid: [true, true] };   // --tracker 0 | 1 | 2
@@ -348,7 +417,7 @@
             return t;
         }
         const sampleTracker = (type, scanline) =>
-            newTracker(type, scanline, '/cross/' + man.model.config_color, '/cross/' + man.model.cao);
+            newTracker(type, scanline, '/cross/' + man.model.config_color, caoPath, seq.cam);
         function makeTracker() {
             if (tracker) tracker.delete();
             cues = cueState();
@@ -360,7 +429,7 @@
                 if (gtTracker) gtTracker.t.delete();
                 gtTracker = { t: sampleTracker('edge', cues.scanline), scanline: cues.scanline };
             }
-            gtTracker.t.initFromPose(rgba, W, H, gt[i].flat());
+            gtTracker.t.initFromPose(rgba, W, H, seq.gt[i].flat());
             return gtTracker.t.getModelForDisplay(W, H, false);
         }
 
@@ -388,7 +457,7 @@
             try {
                 makeTracker();
                 // the sample's known initial pose stands in for the tutorial's initClick on the first image
-                if (!tracker.initFromPose(pixels(0), W, H, man.init_cMo.flat())) throw new Error(tracker.getLastError());
+                if (!tracker.initFromPose(seq.pixels(0), W, H, seq.init.flat())) throw new Error(tracker.getLastError());
             } catch (e) { $('err').textContent = 'Tracker set-up failed: ' + e.message; console.error(e); return; }
             frame = -1;
             loopMs = [];
@@ -399,18 +468,19 @@
         }
 
         function step() {
+            const N = seq.N;
             let next = frame + 1;
             if (next >= N) {
                 if (!$('loop').checked) { pause(); return; }
                 // last frame -> first frame is a big jump: start again from the known initial pose, with a fresh tracker
                 makeTracker();
-                tracker.initFromPose(pixels(0), W, H, man.init_cMo.flat());
+                tracker.initFromPose(seq.pixels(0), W, H, seq.init.flat());
                 next = 0;
                 loopMs = [];
                 acc = newAcc();
                 $('err').textContent = '';
             }
-            const rgba = pixels(next);
+            const rgba = seq.pixels(next);
             const t0 = performance.now();
             const ok = tracker.track(rgba, W, H);
             const ms = performance.now() - t0;
@@ -419,16 +489,16 @@
             failMsg = ok ? '' : failText(tracker.getLastError() || errLines.join(' '));
             if (!ok) acc.fails++;
             $('err').textContent = failMsg ? `Frame ${frame + 1}: ${failMsg} (${acc.fails} failed frame${acc.fails > 1 ? 's' : ''} this loop)` : '';
-            const [dt, dr] = poseErr(tracker.getPose(), gt[frame]);
+            const [dt, dr] = poseErr(tracker.getPose(), seq.gt[frame]);
             acc.n++; acc.sumT += dt; acc.sumR += dr;
             acc.maxT = Math.max(acc.maxT, dt); acc.maxR = Math.max(acc.maxR, dr);
             if (frame > 0) loopMs.push(ms);     // frame 0 includes the first-call warm-up
             if (frame === N - 1) {
-                stats.loops.push({ cues: cueName(cues), meanT: +(acc.sumT / N).toFixed(2), maxT: +acc.maxT.toFixed(2),
+                stats.loops.push({ model: modelName, sample: seq.name, cues: cueName(cues), meanT: +(acc.sumT / N).toFixed(2), maxT: +acc.maxT.toFixed(2),
                     meanR: +(acc.sumR / N).toFixed(2), maxR: +acc.maxR.toFixed(2), failedFrames: acc.fails,
                     ms: +(loopMs.reduce((a, b) => a + b, 0) / loopMs.length).toFixed(2) });
                 const L = stats.loops.at(-1);
-                $('aLast').textContent = `${L.meanT.toFixed(1)} / ${L.maxT.toFixed(1)} mm (${L.cues})`;
+                $('aLast').textContent = L.maxT > 1000 ? `lost (${L.cues})` : `${L.meanT.toFixed(1)} / ${L.maxT.toFixed(1)} mm (${L.cues})`;
             }
             render(ms, false, rgba, dt, dr);
             if (frame === N - 1 && !$('loop').checked) pause();
@@ -471,6 +541,7 @@
             c.restore();
         }
 
+        const mmText = (v) => (v > 1000 ? '> 1 m (lost)' : `${v.toFixed(1)} mm`);   // a lost tracker can fly far away
         function render(ms, redraw = false, rgba = null, dt, dr) {
             if (redraw) ({ ms, dt, dr } = last); else last = { ms, dt, dr };
             const cMo = vpHomogeneousMatrix.fromArray(tracker.getPose());
@@ -481,19 +552,20 @@
             let err = tracker.getProjectionError(), estimated = false;
             if (!useEdge) { err = jsProjectionError(model.lines); estimated = true; }
             const lost = !(err < LOST_DEG) || !!failMsg;      // a failed track() counts as a lost frame
+            const N = seq.N;
 
-            ctx.drawImage(frames[frame], 0, 0, W, H);
-            if ($('showModel').checked) strokeLines(ctx, model.lines, lost ? '#ff5252' : '#00e676', 2);
-            if ($('showGt').checked) strokeLines(ctx, gtModel(frame, rgba ?? pixels(frame)).lines, '#ff40c0', 1.5, [4, 4]);
+            ctx.drawImage(seq.image(frame), 0, 0, W, H);
+            if ($('showModel').checked) strokeLines(ctx, model.lines, lost ? '#ff5252' : '#00e676', modelId === 'block' ? 2 : 1.2);
+            if ($('showGt').checked) strokeLines(ctx, gtModel(frame, rgba ?? seq.pixels(frame)).lines, '#ff40c0', 1.5, [4, 4]);
             if ($('showMe').checked) drawSites(ctx, feats.edges);
             if ($('showKlt').checked) drawKlt(ctx, feats.klt);
-            if ($('showAxes').checked) drawFrame(ctx, cMo, cam, AXES, 2);
+            if ($('showAxes').checked) drawFrame(ctx, cMo, seq.cam, AXES, 2);
             ctx.save();
             ctx.font = '500 14px Roboto, system-ui, sans-serif';
             ctx.fillStyle = 'rgba(0,0,0,.55)';
             ctx.fillRect(8, 8, 330, 26);
             ctx.fillStyle = lost ? '#ff8a80' : '#b9f6ca';
-            ctx.fillText(`frame ${frame + 1}/${N}   error ${estimated ? '≈' : ''}${err.toFixed(1)}°   off by ${dt.toFixed(1)} mm`, 16, 26);
+            ctx.fillText(`frame ${frame + 1}/${N}   error ${estimated ? '≈' : ''}${err.toFixed(1)}°   off by ${mmText(dt)}`, 16, 26);
             ctx.restore();
 
             // readouts
@@ -513,10 +585,10 @@
             $('rT').textContent = Array.from(t, (v) => (v * 1000).toFixed(1)).join(', ');
             $('rR').textContent = Array.from(tu, (v) => vpMath.deg(v).toFixed(1)).join(', ');
             $('rD').textContent = (Math.hypot(t[0], t[1], t[2]) * 1000).toFixed(1);
-            $('aT').textContent = `${dt.toFixed(1)} mm`;
+            $('aT').textContent = mmText(dt);
             $('aR').textContent = `${dr.toFixed(2)}°`;
-            $('aMean').textContent = `${(acc.sumT / acc.n).toFixed(1)} mm, ${(acc.sumR / acc.n).toFixed(2)}°`;
-            $('aMax').textContent = `${acc.maxT.toFixed(1)} mm, ${acc.maxR.toFixed(2)}°`;
+            $('aMean').textContent = `${mmText(acc.sumT / acc.n)}, ${(acc.sumR / acc.n).toFixed(2)}°`;
+            $('aMax').textContent = `${mmText(acc.maxT)}, ${acc.maxR.toFixed(2)}°`;
 
             if (!redraw) { history.push(err); accHistory.push([dt, dr]); }
             if (history.length > 60) history.shift();
@@ -604,7 +676,7 @@
         function play() {
             playing = true;
             $('play').textContent = 'Pause';
-            if (frame === N - 1 && !$('loop').checked) restart();
+            if (frame === seq.N - 1 && !$('loop').checked) restart();
             lastTick = 0;
             timer = requestAnimationFrame(tick);
         }
@@ -662,16 +734,16 @@
 
         const live = { on: false, src: null, W: 0, H: 0, srcW: 0, srcH: 0, cam: null, tracker: null, pose: null,
             proc: null, rgba: null, mode: 'init', clicks: [], frozen: false, lostRun: 0, n: 0, lastStamp: -1, raf: 0,
-            msg: '', ms: 0, fit: NaN, wasPlaying: false, pts: [] };
+            msg: '', ms: 0, fit: NaN, wasPlaying: false, pts: [], obj: 'block', aligner: null, renderer: null, lastGood: null };
         window.__live = live;
         const lctx = $('liveView').getContext('2d');
 
         async function openSource() {
             if (SIMCAM) {               // fake camera: the sample frames, one per processed frame
                 let i = 0;
-                live.sim = { frame: 0, truth: (k) => gt[k], fx: C.fx };
+                live.sim = { frame: 0, truth: (k) => seq.gt[k], fx: C.fx };
                 return { width: W, height: H, stamp: () => i,
-                    draw: (c, w, h) => { c.drawImage(frames[i % N], 0, 0, w, h); live.sim.frame = i % N; i++; },
+                    draw: (c, w, h) => { c.drawImage(seq.image(i % seq.N), 0, 0, w, h); live.sim.frame = i % seq.N; i++; },
                     stop: () => {} };
             }
             if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no mediaDevices'), { name: 'NoMediaDevices' });
@@ -706,7 +778,9 @@
             live.W = Math.round(live.srcW * s); live.H = Math.round(live.srcH * s);
             live.proc = new OffscreenCanvas(live.W, live.H).getContext('2d', { willReadFrequently: true });
             $('liveView').width = live.W; $('liveView').height = live.H;
-            setupCamera('Click the corners to start tracking.');
+            live.renderer = new RbtRenderer(live.W, live.H);       // overlay of the model while aligning
+            if (curMesh) live.renderer.setMesh('model', curMesh);
+            setupCamera(live.obj === 'model' ? '' : 'Click the corners to start tracking.');
         }
         function setupCamera(msg) {
             const fov = Math.min(150, Math.max(20, +$('liveFov').value || 60));
@@ -728,12 +802,39 @@
         // field of view); tracker.loadModel(model)
         function newLiveTracker() {
             if (live.tracker) live.tracker.delete();
-            live.tracker = newTracker('edge', true, '/cross/' + man.model.config_color, '/cross/live.cao', live.cam);
+            live.tracker = live.obj === 'model' ? newTracker('edge', true, '/cross/' + man.model.config_color, caoPath, live.cam)
+                : newTracker('edge', true, '/cross/' + man.model.config_color, '/cross/live.cao', live.cam);
         }
         function beginInit(msg) {
+            if (live.obj === 'model') { beginAlign(msg); return; }
             live.mode = 'init'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
             updateInitUi();
         }
+        // the selected model: drag it onto the object (assets/model_align.js), then Start tracking
+        function resetAlign() {
+            const k = live.cam;
+            live.aligner.set(viewPose(curMesh.min, curMesh.max, k.get_px(), live.H),
+                { px: k.get_px(), py: k.get_py(), u0: k.get_u0(), v0: k.get_v0() }, curMesh.min, curMesh.max);
+        }
+        function beginAlign(msg, pose = null) {
+            live.mode = 'align'; live.clicks = []; live.frozen = false; live.lostRun = 0; live.msg = msg || '';
+            live.size = Math.max(...curMesh.max.map((v, i) => v - curMesh.min[i]));
+            if (pose) live.aligner.set(pose, live.aligner.cam, curMesh.min, curMesh.max); else resetAlign();
+            live.aligner.enabled = true;
+            updateInitUi();
+        }
+        function startFromAlign() {
+            if (!live.on || live.mode !== 'align' || !live.rgba) return;
+            try {
+                newLiveTracker();
+                if (!live.tracker.initFromPose(live.rgba, live.W, live.H, Array.from(live.aligner.pose))) throw new Error(live.tracker.getLastError());
+            } catch (e) { console.error(e); live.msg = 'Tracker set-up failed: ' + e.message; updateInitUi(); drawLive(); return; }
+            live.fit = NaN; live.err = NaN; live.lastGood = Array.from(live.aligner.pose);
+            live.mode = 'track'; live.lostRun = 0; live.n = 0; live.aligner.enabled = false;
+            updateInitUi();
+            drawLive();
+        }
+        live.startFromAlign = startFromAlign;      // for tests
 
         // pose from the clicked corners (the tutorial's initClick): Dementhon (planar case) or Lagrange, both refined
         // by virtual visual servoing; keep the plausible one (in front of the camera, top face towards it)
@@ -803,7 +904,11 @@
                 const sane = M.every(Number.isFinite) && M[11] > 0.02 && M[11] < 50 * live.size;
                 live.err = err;
                 live.lostRun = (!ok || !sane || !(err < LOST_DEG)) ? live.lostRun + 1 : 0;
-                if (live.lostRun >= LOST_FRAMES) beginInit('Tracking lost: click the corners again.');
+                if (!live.lostRun) live.lastGood = Array.from(M);
+                if (live.lostRun >= LOST_FRAMES) {
+                    if (live.obj === 'model') beginAlign('Tracking lost: align the model again.', live.lastGood);
+                    else beginInit('Tracking lost: click the corners again.');
+                }
             }
             drawLive();
         }
@@ -848,7 +953,7 @@
                 const feats = t.getFeaturesForDisplay();
                 if ($('liveShowMe').checked) drawSites(c, feats.edges);
                 // vpDisplay::displayFrame(I, cMo, cam, 0.05, vpColor::blue)
-                if ($('liveShowAxes').checked) drawFrameColor(c, cMo, k, LIVE_AXES * live.size / BASE.size, '#0000ff', 2);
+                if ($('liveShowAxes').checked) drawFrameColor(c, cMo, k, live.obj === 'model' ? live.size / 2 : LIVE_AXES * live.size / BASE.size, '#0000ff', 2);
                 const n = t.getNbFeatures();
                 let kept = 0;
                 for (let q = 2; q < feats.edges.length; q += 3) if (feats.edges[q] === 0) kept++;
@@ -858,12 +963,22 @@
                 $('lMs').textContent = fresh ? '–' : `${live.ms.toFixed(1)} ms`;
                 $('lFeat').textContent = `${kept} kept of ${n.edge}`;
                 $('lD').textContent = (Math.hypot(tr[0], tr[1], tr[2]) * 1000).toFixed(0);
-                $('lFit').textContent = `${live.fit.toFixed(1)} px`;
+                $('lFit').textContent = Number.isFinite(live.fit) ? `${live.fit.toFixed(1)} px` : 'aligned by hand';
                 bad = shaky;
                 banner = fresh ? 'initialised: move slowly' : shaky ? `unsure (${live.lostRun}/${LOST_FRAMES})   error ${live.err.toFixed(1)}°`
                     : `tracking   error ${live.err.toFixed(1)}°`;
                 $('lState').textContent = shaky ? 'unsure' : 'tracking OK';
                 $('lState').className = 'state ' + (shaky ? 'lost' : 'ok');
+            } else if (live.mode === 'align') {
+                live.renderer.clear();
+                live.renderer.drawModel('model', live.aligner.pose, k, { fill: [1, 0.6, 0.1, 0.35], line: [1, 0.6, 0.1, 1] });
+                c.drawImage(live.renderer.canvas, 0, 0);
+                bad = /lost|failed/.test(live.msg);
+                banner = `align the ${modelName} on your object, then Start tracking`;
+                const T = live.aligner.pose;
+                $('lD').textContent = (Math.hypot(T[3], T[7], T[11]) * 1000).toFixed(0);
+                $('lState').textContent = live.msg.startsWith('Tracking lost') ? 'lost' : 'aligning';
+                $('lState').className = 'state' + (live.msg.startsWith('Tracking lost') ? ' lost' : '');
             } else {
                 live.clicks.forEach(([u, v], i) => {      // clicked points so far, numbered
                     c.save();
@@ -885,7 +1000,7 @@
             const tw = Math.min(W2 - 16, c.measureText(banner).width + 16);
             c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, 8, tw, 26);
             c.fillStyle = bad ? '#ff8a80' : '#b9f6ca'; c.fillText(banner, 16, 26);
-            if (live.mode === 'init' && live.msg) {
+            if ((live.mode === 'init' || live.mode === 'align') && live.msg) {
                 c.font = '500 13px Roboto, system-ui, sans-serif';
                 c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(8, live.H - 34, W2 - 16, 26);
                 c.fillStyle = '#ffd180'; c.fillText(live.msg, 16, live.H - 16, W2 - 32);
@@ -900,6 +1015,15 @@
         })();
         function updateInitUi() {
             const tracking = live.mode === 'track';
+            const isModel = live.obj === 'model';
+            $('alignCard').hidden = !isModel; $('initCard').hidden = isModel; $('blockOpts').hidden = isModel; $('liveUndo').hidden = isModel;
+            if (isModel) {
+                $('alignText').innerHTML = tracking ? `Tracking the ${modelName}. Click <b>Re-initialise</b> to align it again.`
+                    : (live.msg ? `<span style="color:var(--error)">${live.msg}</span><br>` : '') + ALIGN_HELP;
+                $('alignStart').disabled = tracking;
+                $('alignReset').disabled = tracking;
+                return;
+            }
             $('liveUndo').disabled = tracking || !live.clicks.length;
             const i = live.clicks.length;
             $('initText').innerHTML = tracking ? 'Tracking. Click <b>Re-initialise</b> to click the corners again.'
@@ -950,6 +1074,8 @@
             pause();
             for (const id of ['playBar', 'cueBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = true;
             $('liveSection').hidden = false;
+            live.obj = $('liveObj').value = modelId === 'block' ? 'block' : 'model';
+            live.aligner ??= new PoseAligner($('liveView'), { onChange: () => { if (live.on && live.mode === 'align') drawLive(); } });
             live.on = true; live.src = src; live.lastStamp = -1; live.srcW = 0;
             setupSize();
             liveTick();
@@ -960,6 +1086,7 @@
             cancelAnimationFrame(live.raf);
             live.src.stop(); live.src = null;
             if (live.tracker) { live.tracker.delete(); live.tracker = null; }
+            if (live.aligner) live.aligner.enabled = false;
             for (const id of ['playBar', 'cueBar', 'showBar', 'sampleLayout', 'camStart']) $(id).hidden = false;
             $('liveSection').hidden = true;
             $('camStart').disabled = false;
@@ -971,6 +1098,16 @@
         $('camStart').onclick = startCamera;
         $('camStop').onclick = () => stopCamera();
         $('liveReinit').onclick = () => { beginInit(''); drawLive(); };
+        $('alignStart').onclick = () => startFromAlign();
+        $('alignReset').onclick = () => { if (live.mode === 'align') { beginAlign(''); drawLive(); } };
+        $('liveObj').addEventListener('change', () => {
+            if (!live.on) return;
+            if (live.tracker) { live.tracker.delete(); live.tracker = null; }
+            live.obj = $('liveObj').value;
+            if (live.obj === 'block') live.aligner.enabled = false;
+            setupCamera('');
+            drawLive();
+        });
         $('liveUndo').onclick = () => {
             live.clicks.pop();
             if (!live.clicks.length) live.frozen = false;
@@ -990,13 +1127,110 @@
         window.addEventListener('pagehide', () => stopCamera());
         if (SIMCAM) $('liveFov').value = vpMath.deg(2 * Math.atan(W / 2 / C.fx)).toFixed(2);   // the sample camera's true FOV
 
+        // ---------- 7. other models: duck, rabbit, your own; .cao from a mesh; synthetic test sequence ----------
+        const blockMesh = meshFromModel(await loadCAOModel(mdir + man.model.cao));
+        blockMesh.colors = new Float32Array(blockMesh.positions.length).map((_, i) => [0.86, 0.76, 0.6][i % 3]);
+        const builtins = new Map();
+        let uploaded = null, synth = null, selecting = 0, curModel = null;
+        V.FS.mkdirTree('/models');
+        const describe = (m) => `${m.nTris.toLocaleString('en')} triangles, ${m.size.map((v) => (v * 100).toFixed(1)).join(' × ')} cm`;
+        async function getModel(id) {
+            if (id === 'upload') return uploaded;
+            if (!builtins.has(id)) builtins.set(id, prepareModel(await loadModelFromUrl(BUILTIN_MODELS[id].url)));
+            return builtins.get(id);
+        }
+        // the .cao the classic tracker uses: the block's own, an uploaded .cao as it is, or one made from the mesh
+        function writeCao() {
+            const note = $('smoothNote');
+            if (modelId === 'block') { caoPath = '/cross/' + man.model.cao; $('creaseBar').hidden = true; note.hidden = true; return; }
+            caoPath = '/models/current.cao';
+            if (curModel.cao) {
+                V.FS.writeFile(caoPath, curModel.cao);
+                $('creaseBar').hidden = true; note.hidden = true;
+                return;
+            }
+            const a = +$('crease').value;
+            const c = meshToCao(curModel, a);
+            V.FS.writeFile(caoPath, c.text);
+            window.__cao = c;
+            $('creaseBar').hidden = false;
+            $('creaseVal').textContent = a + '°';
+            $('caoInfo').textContent = `.cao made from the mesh: ${c.faces} faces, ${c.lines} lines (${c.creaseLines} on sharp creases, ${c.splitLines} on curved surface)`;
+            const curved = c.splitLines / Math.max(1, c.lines);
+            note.hidden = false;
+            note.innerHTML = curved > 0.3
+                ? `<b>This shape is mostly smooth: ${Math.round(curved * 100)}% of the ${c.lines} lines lie on curved surface, where the image has no edge.</b> ` +
+                  'The classic edge tracker suits objects with straight edges (boxes, blocks, machined parts). Watch it below: it ' +
+                  'slips or loses the object, and KLT alone has little texture to follow. For smooth shapes like this, use the ' +
+                  `<a href="../rbt_tracking/index.html?model=${modelId === 'upload' ? 'upload' : modelId}">render-based tracker</a>, which follows the outline of the rendered mesh.` +
+                  (modelId === 'upload' ? ' (Choose your file again there.)' : '')
+                : `Most lines of this model lie on sharp creases (${c.creaseLines} of ${c.lines}), which is what the edge tracker needs.`;
+        }
+        async function selectModel(id, sample = $('sampleSel').value, autoplay = true) {
+            const my = ++selecting;
+            $('uploadBox').hidden = id !== 'upload';
+            if (id === 'upload' && !uploaded) { $('modelInfo').textContent = 'Choose or drop a model file below.'; return; }
+            let m = null;
+            try { if (id !== 'block') m = await getModel(id); }
+            catch (e) { console.error(e); $('modelInfo').textContent = 'The model could not be loaded: ' + e.message; return; }
+            if (my !== selecting) return;
+            const wasPlaying = playing;
+            pause();
+            modelId = id; curModel = m;
+            modelName = id === 'block' ? 'wooden block' : id === 'upload' ? m.fileName : BUILTIN_MODELS[id].label.toLowerCase();
+            curMesh = id === 'block' ? blockMesh : rbtMesh(m);
+            try { writeCao(); } catch (e) { console.error(e); $('modelInfo').textContent = 'The .cao could not be made: ' + e.message; return; }
+            if (gtTracker) { gtTracker.t.delete(); gtTracker = null; }
+            if (id !== 'block') sample = 'synth';
+            $('sampleSel').querySelector('option[value=seq]').disabled = id !== 'block';
+            $('sampleSel').value = sample;
+            synth?.dispose(); synth = null;
+            if (sample === 'synth') {
+                try { synth = new SyntheticSequence(curMesh, { W, H, f: C.fx }); }
+                catch (e) { console.error(e); $('modelInfo').textContent = 'The synthetic test could not be rendered: ' + e.message; seq = blockSeq; return; }
+                const k = synth.cam;
+                seq = { name: 'synthetic test', N: synth.N, W, H, cam: new vpCameraParameters(k.fx, k.fy, k.cx, k.cy), gt: synth.gt, init: synth.init_cMo,
+                    pixels: (i) => { scratch.drawImage(synth.image(i), 0, 0); return synth.rgba(i); }, image: (i) => synth.image(i) };
+            } else seq = blockSeq;
+            $('modelInfo').textContent = (id === 'block' ? 'cross.cao: 40 corners, 22 faces, 8 × 8 × 1.9 cm' : describe(m) + (id === 'upload' ? '' : ' (own procedural model)'))
+                + (sample === 'synth' ? '. Synthetic test: the model on a rendered table, true pose known.' : '');
+            $('camHint').textContent = id === 'block' ? 'Make the block (template below), then track it live with your webcam.'
+                : `Track your ${id === 'upload' ? 'object' : modelName} live with your webcam: align the model on it, then track.`;
+            $('aLast').textContent = '–';
+            $('templateLink').hidden = id !== 'block';
+            if (live.on) {
+                live.renderer.setMesh('model', curMesh);
+                if (live.obj === 'model') { if (live.tracker) { live.tracker.delete(); live.tracker = null; } beginAlign('Model changed: align it again.'); drawLive(); }
+            }
+            restart();
+            if (autoplay && !live.on && (wasPlaying || my === 1)) play();
+        }
+        $('modelSel').addEventListener('change', () => selectModel($('modelSel').value));
+        $('sampleSel').addEventListener('change', () => selectModel(modelId, $('sampleSel').value));
+        $('crease').addEventListener('input', () => { $('creaseVal').textContent = $('crease').value + '°'; });
+        $('crease').addEventListener('change', () => selectModel(modelId, $('sampleSel').value));
+        createUploadPanel($('uploadBox'), {
+            note: 'A .cao is used as it is (units: metres unless you choose others). A mesh is converted to a .cao here: ' +
+                'that works well for objects with flat faces and straight edges, poorly for smooth ones.',
+            onModel: (m) => { uploaded = m; if ($('modelSel').value === 'upload') selectModel('upload'); },
+        });
+        window.__selectModel = selectModel;
+
         restart();
-        for (const b of ['play', 'step', 'restart']) $(b).disabled = false;
+        for (const b of ['play', 'step', 'restart', 'modelSel', 'sampleSel']) $(b).disabled = false;
         $('camStart').disabled = false;
         status.textContent = 'ViSP ready (WebAssembly)';
+        // ?model=duck|rabbit|upload and ?sample=synth choose the model and the sample
+        const qp = new URLSearchParams(location.search);
+        const wantModel = qp.get('model'), wantSample = qp.get('sample');
         // ?frame=N: track up to frame N and stop there (used to make the gallery thumbnail)
-        const stopAt = +new URLSearchParams(location.search).get('frame');
-        if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
+        const stopAt = +qp.get('frame');
+        if ((wantModel && wantModel !== 'block' && $('modelSel').querySelector(`option[value="${CSS.escape(wantModel)}"]`)) || wantSample === 'synth') {
+            const id = wantModel && wantModel !== 'block' ? wantModel : 'block';
+            $('modelSel').value = id;
+            await selectModel(id, 'synth', !(stopAt > 1));
+            if (stopAt > 1) { while (frame < Math.min(stopAt, seq.N) - 1) step(); }
+        } else if (stopAt > 1) { while (frame < Math.min(stopAt, N) - 1) step(); }
         else play();
     </script>
 </body>
