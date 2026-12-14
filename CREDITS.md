@@ -2,7 +2,7 @@
 
 ## Inside wasm/visp_mbt.js
 
-- ViSP 3.7.0 (modules core, me, vision, visual_features, klt, mbt, blob, tt, vs): Inria. GPL-2.0-or-later. https://github.com/lagadic/visp. Two small build patches are applied by `wasm/build.sh` (see `wasm/README.md`): let ViSP find OpenCV under Emscripten, and drop an unused OpenCV highgui include in `vpKltOpencv`. Licence text: `wasm/licenses/ViSP-LICENSE.txt`.
+- ViSP 3.7.0 (modules core, me, vision, visual_features, klt, mbt, blob, tt, vs): Inria. GPL-2.0-or-later. https://github.com/lagadic/visp. Two small build patches are applied: let ViSP find OpenCV under Emscripten, and drop an unused OpenCV highgui include in `vpKltOpencv`. Licence text: `wasm/licenses/ViSP-LICENSE.txt`.
 - OpenCV 4.10.0 (core, imgproc, video, features2d, flann, calib3d): OpenCV team. Apache-2.0. https://github.com/opencv/opencv. Unmodified. `wasm/licenses/OpenCV-LICENSE.txt`.
 - zlib (built into OpenCV core): Jean-loup Gailly and Mark Adler. zlib licence. https://zlib.net. `wasm/licenses/zlib-LICENSE.txt`.
 - pugixml 1.14 (bundled with ViSP): Arseny Kapoulkine. MIT. https://pugixml.org. `wasm/licenses/pugixml-LICENSE.txt`.
