@@ -19,7 +19,7 @@
 // Serve the project folder over http (e.g. npx http-server) and open rbt_tracking/index.barebones.html.
 import createViSPRBT from '../wasm/visp_rbt.js';
 import { vpCameraParameters } from '../visp/camera.js';
-import { loadMeshFromCao, RbtRenderer, rbtTrack } from './rbt_render.js';
+import { loadMeshFromCao, RbtRenderer, rbtTrack } from './rbt_render.js?v=2';
 import { loadModelFromUrl, prepareModel, rbtMesh } from '../assets/model_upload.js';
 import { SyntheticSequence } from '../assets/synth_scene.js';
 

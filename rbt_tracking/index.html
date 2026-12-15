@@ -347,7 +347,7 @@
         import createViSP from '../wasm/visp_mbt.js';
         import { vpHomogeneousMatrix, vpMath } from '../visp/math.js';
         import { vpCameraParameters } from '../visp/camera.js';
-        import { loadMeshFromCao, boxMesh, RbtRenderer, rbtTrack } from './rbt_render.js';
+        import { loadMeshFromCao, boxMesh, RbtRenderer, rbtTrack } from './rbt_render.js?v=2';
         import { BUILTIN_MODELS, loadModelFromUrl, prepareModel, rbtMesh, createUploadPanel } from '../assets/model_upload.js';
         import { SyntheticSequence, viewPose } from '../assets/synth_scene.js';
         import { PoseAligner, ALIGN_HELP } from '../assets/model_align.js';
@@ -355,6 +355,10 @@
         const $ = (id) => document.getElementById(id);
         const status = $('status');
         const DATA = '../data/car/';
+        // a start-up error must not look like endless loading
+        window.addEventListener('error', (e) => {
+            if (status.textContent.startsWith('Loading')) status.textContent = 'The demo could not start: ' + e.message + '. Reload the page (Ctrl+Shift+R, on a Mac Cmd+Shift+R).';
+        });
 
         // ---------- 1. load ViSP (RBT + model-based tracker), the mesh and the colour frames ----------
         let V, M, renderer;
