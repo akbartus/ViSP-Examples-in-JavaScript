@@ -94,6 +94,7 @@ function loop() {
   const P = tracker.getPose(), G = gt[i];                      // 4x4 row-major, metres
   const mm = Math.hypot(P[3] - G[0][3], P[7] - G[1][3], P[11] - G[2][3]) * 1000;
   renderer.clear();
+  renderer.drawCompanion('car', P, cam);                       // a virtual box on the table: it stays put if the pose is right
   renderer.drawModel('car', P, cam, { fill: [0, 0.9, 0.46, 0.25], line: [0, 0.9, 0.46, 1] });
   ctx.drawImage(renderer.canvas, 0, 0);
   ctx.fillStyle = '#b9f6ca';

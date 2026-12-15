@@ -67,6 +67,25 @@ export function boxMesh(w, d, h) {
     return meshFromModel({ polygons: faces.map((f) => ({ kind: 'facePoints', points: f.map((i) => P[i]) })), cylinders: [] });
 }
 
+// A virtual gift box that stands on the table next to the object, in the object's frame: drawn at the tracked pose, it
+// stays put on the table only if that pose is right. Parts are drawn in this order: shadow, box, ribbon.
+export function companionParts(min, max) {
+    const ext = Math.max(...[0, 1, 2].map((i) => max[i] - min[i]));
+    const s = 0.31 * ext, c = [(min[0] + max[0]) / 2, min[1] - 0.12 * ext - s / 2, Math.min(min[2], 0)];
+    const part = (w, d, h, z, style) => {
+        const m = boxMesh(w, d, h);
+        for (const a of [m.positions, m.edges]) for (let k = 0; k < a.length; k += 3) { a[k] += c[0]; a[k + 1] += c[1]; a[k + 2] += c[2] + z; }
+        return { mesh: m, style };
+    };
+    const e = 0.012 * s, r = 0.17 * s;           // the ribbon stands out a little
+    return [
+        ...[1.3, 1.2, 1.1].map((k) => part(s * k, s * k, e / 4, 0, { fill: [0, 0, 0, 0.14] })),
+        part(s, s, s, e, { fill: [0.16, 0.42, 0.95, 1], line: [0.05, 0.16, 0.45, 1] }),
+        part(r, s + 2 * e, s + e, e, { fill: [1, 0.8, 0.2, 1] }),
+        part(s + 2 * e, r, s + e, e, { fill: [1, 0.8, 0.2, 1] }),
+    ];
+}
+
 // ---------- WebGL2 ----------
 
 const VS = `#version 300 es
@@ -269,6 +288,19 @@ export class RbtRenderer {
         }
         gl.bindVertexArray(null);
         gl.disable(gl.BLEND);
+    }
+    // The virtual box next to the object `key` (companionParts). The object's mesh is first drawn into the depth buffer
+    // only, so that the real object hides the box where it stands in front of it.
+    drawCompanion(key, cMo, cam) {
+        const m = this.meshes.get(key);
+        if (m.companion !== m.mesh) {
+            m.companion = m.mesh;
+            const parts = companionParts(m.mesh.min, m.mesh.max);
+            parts.forEach((p, i) => this.setMesh(`${key}/box${i}`, p.mesh));
+            m.parts = parts.map((p) => p.style);
+        }
+        this.drawModel(key, cMo, cam);
+        m.parts.forEach((style, i) => this.drawModel(`${key}/box${i}`, cMo, cam, style));
     }
     // the depth buffer of the overlay only hides lines of the same draw: clear it between two models
     clearDepth() { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.DEPTH_BUFFER_BIT); }

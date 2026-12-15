@@ -75,6 +75,8 @@
         <em>KLT</em> follows corners on the object's surface, whose 3D position comes from the render. A colour
         histogram of object and background gives each pixel a probability of being the car (the <em>mask</em>), used to
         drop features on the background. Finally a Levenberg-Marquardt loop updates the pose.</p>
+    <p>The blue gift box next to the car is not in the images: it is drawn with the tracked pose only. When the tracking is
+        right, it stays at the same place on the table while the camera moves, and the car hides it when it is in front.</p>
 
     <div class="toolbar" id="modelBar">
         <label><span class="group">Model</span> <select id="modelSel" disabled>
@@ -126,6 +128,7 @@
 
     <div class="toolbar" id="showBar">
         <span class="group">Show</span>
+        <label><input type="checkbox" id="showBox" checked> Virtual box</label>
         <label><input type="checkbox" id="showFill" checked> Render</label>
         <label><input type="checkbox" id="showEdges" checked> Model edges</label>
         <label><input type="checkbox" id="showGt"> Ground truth</label>
@@ -139,6 +142,7 @@
             <canvas id="view" width="640" height="480"></canvas>
             <figcaption class="legend">
                 <span><i class="line" style="background:#00e676"></i>RBT pose (rendered mesh)</span>
+                <span><i class="sq" style="background:#296bf2"></i>virtual box, placed with the RBT pose</span>
                 <span><i class="dash"></i>model-based tracker</span>
                 <span><i class="line" style="background:#ff40c0"></i>true pose</span>
                 <span><i style="background:#00ff00"></i>moving edge kept</span>
@@ -224,6 +228,7 @@
         </div>
         <div class="toolbar">
             <span class="group">Show</span>
+            <label><input type="checkbox" id="liveShowBox" checked> Virtual box</label>
             <label><input type="checkbox" id="liveShowFill" checked> Render</label>
             <label><input type="checkbox" id="liveShowFeat"> Features</label>
         </div>
@@ -548,6 +553,7 @@
                 renderer.drawModel(meshKey, seq.gt[frame].flat(), seq.cam, meshKey === 'car' ? { line: [1, 0.25, 0.75, 1] } : { fill: [1, 0.25, 0.75, 0.25], line: [1, 0.25, 0.75, 1] });
                 renderer.clearDepth();
             }
+            if ($('showBox').checked) renderer.drawCompanion(meshKey, P, seq.cam);
             renderer.drawModel(meshKey, P, seq.cam, { fill: $('showFill').checked ? [0, 0.9, 0.46, 0.28] : null,
                 line: $('showEdges').checked ? [0, 0.9, 0.46, 1] : null });
             ctx.drawImage(renderer.canvas, 0, 0);
@@ -707,7 +713,7 @@
         $('restart').onclick = () => restart();
         for (const id of ['fMe', 'fCcd', 'fKlt', 'fMask', 'cmpMbt'])
             $(id).addEventListener('change', () => { enforceFeatures(); restart(); });
-        for (const id of ['showFill', 'showEdges', 'showGt', 'showMbt', 'showFeat'])
+        for (const id of ['showBox', 'showFill', 'showEdges', 'showGt', 'showMbt', 'showFeat'])
             $(id).addEventListener('change', () => draw());
         $('showBuffers').addEventListener('change', () => { $('buffersCard').hidden = !$('showBuffers').checked; draw(); });
 
@@ -903,6 +909,7 @@
                 const t = live.tracker, T = t.getPose();
                 const shaky = live.lostRun > 0;
                 live.renderer.clear();
+                if ($('liveShowBox').checked) live.renderer.drawCompanion(liveKey(), T, live.cam);
                 live.renderer.drawModel(liveKey(), T, live.cam, { fill: $('liveShowFill').checked ? (shaky ? [1, 0.32, 0.32, 0.28] : [0, 0.9, 0.46, 0.28]) : null,
                     line: shaky ? [1, 0.32, 0.32, 1] : [0, 0.9, 0.46, 1] });
                 c.drawImage(live.renderer.canvas, 0, 0);
@@ -1065,7 +1072,7 @@
             const r = e.currentTarget.getBoundingClientRect();
             addClick((e.clientX - r.left) * live.W / r.width, (e.clientY - r.top) * live.H / r.height);
         });
-        for (const id of ['liveShowFill', 'liveShowFeat'])
+        for (const id of ['liveShowBox', 'liveShowFill', 'liveShowFeat'])
             $(id).addEventListener('change', () => { if (live.on) drawLive(); });
         document.addEventListener('visibilitychange', () => {
             if (document.hidden && live.on) stopCamera('The camera was stopped because the page was hidden. Click Use camera to start again.');
